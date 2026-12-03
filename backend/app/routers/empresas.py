@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Empresa, NotaFiscal, ReceitaHistorica
+from ..models import Empresa, NotaFiscal, ReceitaHistorica, utc
 from ..security import usuario_atual
 
 router = APIRouter(prefix="/api/empresas", tags=["empresas"], dependencies=[Depends(usuario_atual)])
@@ -61,7 +61,7 @@ def publico(e: Empresa, db: Session | None = None):
                                     "data_abertura", "anexo_padrao", "fator_r", "certificado_id",
                                     "ultimo_nsu", "ultima_importacao", "ativa")}
     if e.certificado:
-        d["certificado"] = {"titular": e.certificado.titular, "validade": e.certificado.validade.isoformat()}
+        d["certificado"] = {"titular": e.certificado.titular, "validade": utc(e.certificado.validade).isoformat()}
     if db is not None:
         d["total_notas"] = db.scalar(select(func.count(NotaFiscal.id)).where(NotaFiscal.empresa_id == e.id))
     return d

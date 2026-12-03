@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Certificado
+from ..models import Certificado, utc
 from ..security import cifra, usuario_atual
 from ..services.certificados import info_pfx
 
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/certificados", tags=["certificados"], dependenci
 
 def _publico(c: Certificado):
     return {"id": c.id, "descricao": c.descricao, "titular": c.titular, "documento": c.documento,
-            "validade": c.validade.isoformat()}
+            "validade": utc(c.validade).isoformat()}
 
 
 @router.get("")

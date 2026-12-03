@@ -1,0 +1,71 @@
+# Contábil SN
+
+Sistema para escritórios contábeis que atendem empresas do **Simples Nacional**:
+
+- **Esteira de entregas**: painel em colunas mostrando em que etapa cada empresa está na competência (aguardando notas → notas importadas → apurado → transmitido → DAS gerado), com vencimento do DAS e pendências.
+- **Importação de NFS-e** direto do **Portal Nacional da NFS-e** (API de Distribuição do ADN), com o certificado A1 de cada empresa. Também aceita XML/ZIP enviados manualmente.
+- **Apuração do Simples Nacional**: prévia calculada no sistema (RBT12, faixa, alíquota efetiva, repartição dos tributos, ISS retido, Fator R) e cálculo/transmissão oficial do **PGDAS-D** e geração do **DAS** via **Integra Contador (SERPRO)**.
+- Cadastro de usuários (administrador e operador), empresas e certificados (guardados criptografados).
+
+## Como usar no dia a dia (Windows)
+
+1. Instale com `ContabilSN-Setup-X.Y.Z.exe` (não precisa de administrador).
+2. Abra pelo atalho **Contábil SN**: o navegador abre em `http://localhost:8765`.
+3. No primeiro acesso, crie o usuário administrador.
+4. Atualizações: o sistema avisa quando há versão nova. Basta baixar e rodar o instalador novo; os dados ficam em `%APPDATA%\ContabilSN` e são preservados.
+
+> Faça backup da pasta `%APPDATA%\ContabilSN`. Ela contém o banco (`contabil.db`) **e a chave de criptografia** (`cripto.key`). Sem a chave, os certificados salvos não podem ser lidos.
+
+## O que você precisa providenciar
+
+| Para | O quê |
+|---|---|
+| Buscar NFS-e no Portal Nacional | Certificado **e-CNPJ A1 (.pfx)** de cada empresa e a senha |
+| Integra Contador | Contrato na [Loja SERPRO](https://loja.serpro.gov.br/integracontador) → **Consumer Key** e **Consumer Secret**; **e-CNPJ A1 do escritório**; **procuração eletrônica no e-CAC** de cada cliente para o escritório |
+
+O Integra Contador tem um **modo demonstração** (dados fictícios, sem custo) ativado por padrão em Configurações.
+
+### Pontos a validar antes de produção
+- **Códigos `idAtividade` do PGDAS-D** (`backend/app/services/integra_contador.py`, `ATIVIDADES_PADRAO`): conferir na tabela do manual do Integra Contador/PGDAS-D antes de transmitir de verdade. Use primeiro "Calcular no SERPRO" (não transmite).
+- **API do ADN**: testar com o ambiente de produção restrita (`CONTABIL_AMBIENTE=homologacao`).
+
+## Desenvolvimento
+
+Requisitos: Python 3.12+ e Node 20+.
+
+```bash
+# backend
+python -m venv .venv && .venv/Scripts/activate   # Linux/Mac: source .venv/bin/activate
+pip install -r backend/requirements.txt pytest
+cd backend && python -m pytest -q && python iniciar.py
+
+# frontend (em outro terminal, com recarga automática em http://localhost:5173)
+cd frontend && npm install && npm run dev
+```
+
+`npm run build` gera a interface em `backend/app/static`, que o backend serve.
+
+### Configurações (variáveis de ambiente ou arquivo `.env`)
+| Variável | Padrão | Uso |
+|---|---|---|
+| `CONTABIL_DATA_DIR` | `%APPDATA%\ContabilSN` | Pasta dos dados |
+| `CONTABIL_DATABASE_URL` | SQLite na pasta de dados | PostgreSQL na nuvem |
+| `CONTABIL_PORT` | `8765` | Porta local |
+| `CONTABIL_AMBIENTE` | `producao` | `homologacao` usa a produção restrita da NFS-e |
+| `CONTABIL_UPDATE_URL` | vazio | Ex.: `https://api.github.com/repos/USUARIO/REPO/releases/latest` |
+
+## Gerar o instalador
+- Local (Windows): `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` (precisa do Inno Setup 6).
+- Automático: crie uma tag `v0.2.0` no GitHub; o workflow `.github/workflows/release.yml` gera o `.exe` e publica no Releases.
+
+## Nuvem
+`Dockerfile` pronto: `docker build -t contabil-sn . && docker run -p 8765:8765 -v dados:/data contabil-sn`. Em produção use PostgreSQL (`CONTABIL_DATABASE_URL`), HTTPS e `CONTABIL_COOKIE_SECURE=true`.
+
+## Estrutura
+```
+backend/app/
+  routers/     auth, empresas, certificados, notas, apuracao, esteira, sistema
+  services/    nfse_adn (Portal Nacional), nfse_parser, simples (cálculo), integra_contador, certificados
+frontend/src/  React + Tailwind (páginas em pages/)
+packaging/     PyInstaller + Inno Setup
+```

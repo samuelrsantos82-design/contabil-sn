@@ -1,0 +1,32 @@
+# Ao criar uma tag v1.2.3, gera o instalador Windows e publica no GitHub Releases.
+# O sistema instalado consulta a última release e avisa o usuário da atualização.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r backend/requirements.txt pytest
+      - run: cd backend && python -m pytest -q
+  windows:
+    needs: testes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: choco install innosetup -y --no-progress
+      - run: powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ContabilSN-Setup-*.exe
+          generate_release_notes: true

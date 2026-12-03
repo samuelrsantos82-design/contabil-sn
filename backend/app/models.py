@@ -12,6 +12,13 @@ def agora():
     return datetime.now(timezone.utc)
 
 
+def utc(dt: datetime | None) -> datetime | None:
+    """O SQLite devolve datas sem fuso; tratamos todas como UTC."""
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 class Usuario(Base):
     __tablename__ = "usuarios"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -112,6 +119,7 @@ class Apuracao(Base):
     situacao: Mapped[str] = mapped_column(String(20), default="rascunho")
     resposta_serpro: Mapped[str | None] = mapped_column(Text)
     numero_declaracao: Mapped[str | None] = mapped_column(String(40))
+    das_gerado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 

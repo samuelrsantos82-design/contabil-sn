@@ -1,0 +1,66 @@
+export class ApiError extends Error {
+  status: number;
+  constructor(msg: string, status: number) {
+    super(msg);
+    this.status = status;
+  }
+}
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, credentials: "include", headers: {} };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    (init.headers as Record<string, string>)["Content-Type"] = "application/json";
+  }
+  const r = await fetch(url, init);
+  const txt = await r.text();
+  const js = txt ? JSON.parse(txt) : null;
+  if (!r.ok) {
+    let msg = js?.detail ?? r.statusText;
+    if (Array.isArray(msg)) msg = msg.map((m: { msg: string }) => m.msg.replace("Value error, ", "")).join("; ");
+    if (r.status === 401 && !url.includes("/auth/")) window.dispatchEvent(new Event("sessao-expirada"));
+    throw new ApiError(msg, r.status);
+  }
+  return js as T;
+}
+
+export const api = {
+  get: <T>(u: string) => req<T>("GET", u),
+  post: <T>(u: string, b?: unknown) => req<T>("POST", u, b),
+  put: <T>(u: string, b?: unknown) => req<T>("PUT", u, b),
+  patch: <T>(u: string, b?: unknown) => req<T>("PATCH", u, b),
+  del: <T>(u: string) => req<T>("DELETE", u),
+};
+
+export type Usuario = { id: number; nome: string; email: string; admin: boolean; ativo: boolean };
+export type Certificado = { id: number; descricao: string; titular: string; documento: string; validade: string };
+export type Empresa = {
+  id: number; cnpj: string; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
+  data_abertura?: string; anexo_padrao: string; fator_r: boolean; certificado_id?: number | null;
+  ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number;
+  certificado?: { titular: string; validade: string };
+};
+export type Nota = {
+  id: number; chave_acesso: string; tipo: "emitida" | "recebida"; numero?: string; data_emissao?: string;
+  competencia?: string; prestador_doc?: string; prestador_nome?: string; tomador_doc?: string; tomador_nome?: string;
+  codigo_servico?: string; descricao_servico?: string; valor_servico: string; valor_iss: string; iss_retido: boolean;
+  valor_liquido: string; cancelada: boolean; anexo?: string | null;
+};
+
+export const brl = (v: string | number | undefined | null) =>
+  Number(v ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+export const fmtCnpj = (c?: string | null) =>
+  !c ? "" : c.length === 14 ? c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")
+    : c.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+export const fmtData = (d?: string | null) => (d ? new Date(d).toLocaleDateString("pt-BR") : "—");
+export const fmtComp = (c: string) => {
+  const [a, m] = c.split("-");
+  const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  return `${nomes[Number(m) - 1]}/${a}`;
+};
+export const compAtual = () => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - 1); // normalmente apura-se o mês anterior
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};

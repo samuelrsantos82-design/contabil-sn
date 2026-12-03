@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import Empresa, NotaFiscal
+from ..models import Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
 from ..services.certificados import contexto_ssl
 from ..services.nfse_adn import ClienteADN
@@ -61,7 +61,7 @@ def importar_portal(eid: int, db: Session = Depends(get_db)):
     if not e.certificado:
         raise HTTPException(400, "Vincule um certificado digital A1 a esta empresa antes de importar")
     cert = e.certificado
-    if cert.validade < datetime.now(timezone.utc):
+    if utc(cert.validade) < datetime.now(timezone.utc):
         raise HTTPException(400, "O certificado desta empresa está vencido")
     ctx = contexto_ssl(decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode())
     cli = ClienteADN(ctx, get_settings().ambiente)

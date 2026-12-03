@@ -1,0 +1,119 @@
+import { FormEvent, useEffect, useState } from "react";
+import { api, Certificado, fmtCnpj } from "../api";
+import { useApp } from "../contexto";
+import { Botao, Cabecalho, Campo, Cartao, Selo, useAviso } from "../components/ui";
+
+type CfgIntegra = { cnpj_contratante: string; certificado_id: number | null; modo_teste: boolean; credenciais_salvas: boolean };
+
+export default function Configuracoes() {
+  const { usuario } = useApp();
+  return (
+    <>
+      <Cabecalho titulo="Configurações" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        {usuario?.admin && <IntegraContador />}
+        <TrocarSenha />
+        <Atualizacao />
+      </div>
+    </>
+  );
+}
+
+function IntegraContador() {
+  const avisar = useAviso();
+  const [certs, setCerts] = useState<Certificado[]>([]);
+  const [cfg, setCfg] = useState<CfgIntegra>({ cnpj_contratante: "", certificado_id: null, modo_teste: true, credenciais_salvas: false });
+  const [key, setKey] = useState("");
+  const [secret, setSecret] = useState("");
+
+  useEffect(() => {
+    api.get<Certificado[]>("/api/certificados").then(setCerts);
+    api.get<CfgIntegra | null>("/api/sistema/integra-contador").then((c) => c && setCfg(c));
+  }, []);
+
+  const salvar = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const r = await api.put<CfgIntegra>("/api/sistema/integra-contador", { ...cfg, consumer_key: key || null, consumer_secret: secret || null });
+      setCfg(r); setKey(""); setSecret("");
+      avisar("ok", "Configuração do Integra Contador salva");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
+  };
+
+  return (
+    <Cartao titulo="Integra Contador (SERPRO)" acoes={cfg.credenciais_salvas ? <Selo cor="verde">credenciais salvas</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
+      <form onSubmit={salvar} className="space-y-4">
+        <Campo rotulo="CNPJ do contratante (escritório)"><input className="input" value={fmtCnpj(cfg.cnpj_contratante.replace(/\D/g, "")) || cfg.cnpj_contratante} onChange={(e) => setCfg({ ...cfg, cnpj_contratante: e.target.value })} required /></Campo>
+        <div className="grid grid-cols-2 gap-3">
+          <Campo rotulo="Consumer Key" dica={cfg.credenciais_salvas ? "Deixe em branco para manter" : "Fornecida pela Loja SERPRO"}><input className="input" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" /></Campo>
+          <Campo rotulo="Consumer Secret" dica={cfg.credenciais_salvas ? "Deixe em branco para manter" : undefined}><input type="password" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" /></Campo>
+        </div>
+        <Campo rotulo="Certificado e-CNPJ do escritório">
+          <select className="input" value={cfg.certificado_id ?? ""} onChange={(e) => setCfg({ ...cfg, certificado_id: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">— selecione —</option>
+            {certs.map((c) => <option key={c.id} value={c.id}>{c.descricao} ({fmtCnpj(c.documento)})</option>)}
+          </select>
+        </Campo>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={cfg.modo_teste} onChange={(e) => setCfg({ ...cfg, modo_teste: e.target.checked })} />
+          <span>Modo demonstração<span className="block text-xs text-slate-500">Usa o ambiente de testes do SERPRO, com dados fictícios e sem custo. Desmarque para usar de verdade.</span></span>
+        </label>
+        <div className="flex justify-end"><Botao type="submit">Salvar</Botao></div>
+      </form>
+    </Cartao>
+  );
+}
+
+function TrocarSenha() {
+  const avisar = useAviso();
+  const [atual, setAtual] = useState("");
+  const [nova, setNova] = useState("");
+  const salvar = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.post("/api/auth/trocar-senha", { senha_atual: atual, nova_senha: nova });
+      avisar("ok", "Senha alterada");
+      setAtual(""); setNova("");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
+  };
+  return (
+    <Cartao titulo="Minha senha">
+      <form onSubmit={salvar} className="space-y-4">
+        <Campo rotulo="Senha atual"><input type="password" className="input" value={atual} onChange={(e) => setAtual(e.target.value)} required /></Campo>
+        <Campo rotulo="Nova senha" dica="Mínimo de 8 caracteres"><input type="password" className="input" value={nova} onChange={(e) => setNova(e.target.value)} required minLength={8} /></Campo>
+        <div className="flex justify-end"><Botao type="submit">Alterar senha</Botao></div>
+      </form>
+    </Cartao>
+  );
+}
+
+function Atualizacao() {
+  const [info, setInfo] = useState<any>(null);
+  const [verificando, setVerificando] = useState(false);
+  const verificar = async () => {
+    setVerificando(true);
+    setInfo(await api.get("/api/sistema/atualizacao").finally(() => setVerificando(false)));
+  };
+  useEffect(() => { verificar(); }, []);
+  return (
+    <Cartao titulo="Atualizações">
+      {info && (
+        <div className="space-y-3 text-sm">
+          <p>Versão instalada: <b>{info.versao_atual}</b></p>
+          {info.disponivel ? (
+            <div className="rounded-lg bg-emerald-50 p-3">
+              <p className="font-medium text-emerald-800">Nova versão {info.versao_nova} disponível</p>
+              <a href={info.download} target="_blank" className="mt-2 inline-block"><Botao>Baixar e instalar</Botao></a>
+              <p className="mt-2 text-xs text-emerald-700">Seus dados são mantidos: basta executar o instalador.</p>
+            </div>
+          ) : <p className="text-slate-500">{info.motivo ?? "Você está na versão mais recente."}</p>}
+        </div>
+      )}
+      <Botao variante="secundario" className="mt-4" carregando={verificando} onClick={verificar}>Verificar agora</Botao>
+    </Cartao>
+  );
+}

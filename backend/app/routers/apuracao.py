@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -178,6 +178,10 @@ def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
     except ErroIntegra as ex:
         raise HTTPException(502, str(ex))
     dados = resp.get("dados")
+    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
+    if a:
+        a.das_gerado_em = datetime.now(timezone.utc)
+        db.commit()
     pdf = None
     if isinstance(dados, list) and dados:
         pdf = dados[0].get("pdf")

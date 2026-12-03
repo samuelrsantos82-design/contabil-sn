@@ -1,0 +1,55 @@
+import { useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Loader2 } from "lucide-react";
+import { api, Usuario } from "./api";
+import { ProvedorApp } from "./contexto";
+import { ProvedorAvisos } from "./components/ui";
+import Layout from "./components/Layout";
+import Login from "./pages/Login";
+import Painel from "./pages/Painel";
+import Empresas from "./pages/Empresas";
+import Notas from "./pages/Notas";
+import Apuracao from "./pages/Apuracao";
+import Certificados from "./pages/Certificados";
+import Usuarios from "./pages/Usuarios";
+import Configuracoes from "./pages/Configuracoes";
+
+export default function App() {
+  const [usuario, setUsuario] = useState<Usuario | null>(null);
+  const [carregando, setCarregando] = useState(true);
+
+  useEffect(() => {
+    api.get<Usuario>("/api/auth/eu").then(setUsuario).catch(() => setUsuario(null)).finally(() => setCarregando(false));
+    const sair = () => setUsuario(null);
+    window.addEventListener("sessao-expirada", sair);
+    return () => window.removeEventListener("sessao-expirada", sair);
+  }, []);
+
+  if (carregando)
+    return <div className="flex h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-emerald-600" /></div>;
+
+  return (
+    <ProvedorAvisos>
+      <ProvedorApp usuario={usuario} setUsuario={setUsuario}>
+        <BrowserRouter>
+          {!usuario ? (
+            <Login onEntrar={setUsuario} />
+          ) : (
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<Painel />} />
+                <Route path="empresas" element={<Empresas />} />
+                <Route path="notas" element={<Notas />} />
+                <Route path="apuracao" element={<Apuracao />} />
+                <Route path="certificados" element={<Certificados />} />
+                {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}
+                <Route path="configuracoes" element={<Configuracoes />} />
+                <Route path="*" element={<Navigate to="/" />} />
+              </Route>
+            </Routes>
+          )}
+        </BrowserRouter>
+      </ProvedorApp>
+    </ProvedorAvisos>
+  );
+}
