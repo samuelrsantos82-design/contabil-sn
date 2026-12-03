@@ -1,0 +1,171 @@
+"""Cliente da API Integra Contador (SERPRO).
+
+Documentação: https://apicenter.estaleiro.serpro.gov.br/documentacao/api-integra-contador/
+Contratação:  https://loja.serpro.gov.br/integracontador
+
+Fluxo:
+1. POST https://autenticacao.sapi.serpro.gov.br/authenticate com mTLS (e-CNPJ do
+   contratante), Basic(consumer_key:consumer_secret) e header role-type: TERCEIROS.
+   Devolve access_token e jwt_token.
+2. POST {gateway}/{Apoiar|Consultar|Declarar|Emitir|Monitorar} com os dois tokens
+   e o corpo {contratante, autorPedidoDados, contribuinte, pedidoDados}.
+
+Sistema PGDASD (Simples Nacional):
+- TRANSDECLARACAO11  (Declarar): calcula e, se indicadorTransmissao=true, transmite
+- GERARDAS12         (Emitir):   gera o DAS de um período
+- CONSDECLARACAO13   (Consultar): declarações e DAS de um ano
+- CONSULTIMADECREC14 (Consultar): última declaração/recibo de um período
+"""
+import base64
+import json
+import ssl
+import time
+from dataclasses import dataclass
+
+import httpx
+
+URL_AUTH = "https://autenticacao.sapi.serpro.gov.br/authenticate"
+URL_GATEWAY = "https://gateway.apiserpro.serpro.gov.br/integra-contador/v1"
+# Ambiente de demonstração do SERPRO (dados fictícios, sem custo e sem certificado)
+URL_GATEWAY_TRIAL = "https://gateway.apiserpro.serpro.gov.br/integra-contador-trial/v1"
+TOKEN_TRIAL = "06aef429-a981-3ec5-a1f8-71d38d86481e"
+
+ACAO_POR_SERVICO = {
+    "TRANSDECLARACAO11": "Declarar",
+    "GERARDAS12": "Emitir",
+    "CONSDECLARACAO13": "Consultar",
+    "CONSULTIMADECREC14": "Consultar",
+    "CONSDECREC15": "Consultar",
+    "CONSEXTRATO16": "Consultar",
+}
+
+
+class ErroIntegra(RuntimeError):
+    def __init__(self, msg: str, resposta=None):
+        super().__init__(msg)
+        self.resposta = resposta
+
+
+@dataclass
+class Tokens:
+    access_token: str
+    jwt_token: str
+    expira_em: float
+
+
+class ClienteIntegra:
+    def __init__(self, cnpj_contratante: str, consumer_key: str = "", consumer_secret: str = "",
+                 ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 90):
+        self.cnpj = cnpj_contratante
+        self.key = consumer_key
+        self.secret = consumer_secret
+        self.ssl_ctx = ssl_ctx
+        self.modo_teste = modo_teste
+        self.timeout = timeout
+        self._tokens: Tokens | None = None
+
+    def autenticar(self) -> Tokens:
+        if self.modo_teste:
+            return Tokens(TOKEN_TRIAL, TOKEN_TRIAL, time.time() + 3600)
+        if self._tokens and self._tokens.expira_em > time.time() + 60:
+            return self._tokens
+        if not (self.ssl_ctx and self.key and self.secret):
+            raise ErroIntegra("Configure Consumer Key, Consumer Secret e o certificado do escritório.")
+        basic = base64.b64encode(f"{self.key}:{self.secret}".encode()).decode()
+        with httpx.Client(verify=self.ssl_ctx, timeout=self.timeout) as http:
+            r = http.post(URL_AUTH, data={"grant_type": "client_credentials"}, headers={
+                "Authorization": f"Basic {basic}",
+                "role-type": "TERCEIROS",
+                "Content-Type": "application/x-www-form-urlencoded",
+            })
+        if r.status_code != 200:
+            raise ErroIntegra(f"Falha na autenticação SERPRO ({r.status_code}): {r.text[:300]}")
+        js = r.json()
+        self._tokens = Tokens(js["access_token"], js["jwt_token"], time.time() + int(js.get("expires_in", 3600)))
+        return self._tokens
+
+    def chamar(self, cnpj_contribuinte: str, id_sistema: str, id_servico: str, dados: dict,
+               versao: str = "1.0") -> dict:
+        tok = self.autenticar()
+        acao = ACAO_POR_SERVICO.get(id_servico, "Consultar")
+        base = URL_GATEWAY_TRIAL if self.modo_teste else URL_GATEWAY
+        corpo = {
+            "contratante": {"numero": self.cnpj, "tipo": 2},
+            "autorPedidoDados": {"numero": self.cnpj, "tipo": 2},
+            "contribuinte": {"numero": cnpj_contribuinte, "tipo": 2},
+            "pedidoDados": {
+                "idSistema": id_sistema,
+                "idServico": id_servico,
+                "versaoSistema": versao,
+                "dados": json.dumps(dados, ensure_ascii=False),
+            },
+        }
+        headers = {"Authorization": f"Bearer {tok.access_token}", "jwt_token": tok.jwt_token,
+                   "Content-Type": "application/json"}
+        with httpx.Client(verify=self.ssl_ctx or True, timeout=self.timeout) as http:
+            r = http.post(f"{base}/{acao}", json=corpo, headers=headers)
+        try:
+            js = r.json()
+        except ValueError:
+            raise ErroIntegra(f"Resposta inválida do SERPRO ({r.status_code}): {r.text[:300]}")
+        if r.status_code >= 300:
+            msgs = "; ".join(m.get("texto", "") for m in js.get("mensagens", []) if isinstance(m, dict))
+            raise ErroIntegra(f"SERPRO ({r.status_code}): {msgs or r.text[:300]}", js)
+        if isinstance(js.get("dados"), str) and js["dados"]:
+            try:
+                js["dados"] = json.loads(js["dados"])
+            except ValueError:
+                pass
+        return js
+
+    # ---- PGDAS-D -------------------------------------------------------
+    def declarar(self, cnpj: str, declaracao: dict, pa: int, transmitir: bool) -> dict:
+        dados = {
+            "cnpjCompleto": cnpj,
+            "pa": pa,
+            "indicadorTransmissao": transmitir,
+            "indicadorComparacao": False,
+            "declaracao": declaracao,
+        }
+        return self.chamar(cnpj, "PGDASD", "TRANSDECLARACAO11", dados)
+
+    def gerar_das(self, cnpj: str, pa: int) -> dict:
+        return self.chamar(cnpj, "PGDASD", "GERARDAS12", {"periodoApuracao": str(pa)})
+
+    def consultar_declaracoes(self, cnpj: str, ano: int) -> dict:
+        return self.chamar(cnpj, "PGDASD", "CONSDECLARACAO13", {"anoCalendario": str(ano)})
+
+    def ultima_declaracao(self, cnpj: str, pa: int) -> dict:
+        return self.chamar(cnpj, "PGDASD", "CONSULTIMADECREC14", {"periodoApuracao": str(pa)})
+
+
+# Códigos de atividade do PGDAS-D usados no campo idAtividade. CONFIRA na tabela
+# do manual do PGDAS-D/Integra Contador antes de transmitir em produção.
+# Chave: (anexo, iss_retido)
+ATIVIDADES_PADRAO = {
+    ("III", False): 14,
+    ("III", True): 15,
+    ("IV", False): 16,
+    ("IV", True): 17,
+    ("V", False): 14,  # Anexo III/V sujeito ao Fator R usa o mesmo grupo de atividade
+    ("V", True): 15,
+}
+
+
+def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float) -> dict:
+    """Monta o objeto 'declaracao' do TRANSDECLARACAO11 a partir das parcelas apuradas."""
+    atividades = []
+    for p in parcelas:
+        chave = (p["anexo"], bool(p["iss_retido"]))
+        valor = round(float(p["receita"]), 2)
+        atividades.append({
+            "idAtividade": ATIVIDADES_PADRAO.get(chave, 14),
+            "valorAtividade": valor,
+            "receitasAtividade": [{"valor": valor}],
+        })
+    return {
+        "tipoDeclaracao": 1,
+        "receitaPaCompetenciaInterno": round(float(receita_mes), 2),
+        "receitaPaCompetenciaExterno": 0,
+        "estabelecimentos": [{"cnpjCompleto": cnpj, "atividades": atividades}],
+    }

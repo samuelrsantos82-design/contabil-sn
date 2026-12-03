@@ -1,0 +1,55 @@
+from tests.conftest import nfse
+from tests.test_certificado import gera_pfx
+
+
+def login(client):
+    r = client.post("/api/auth/primeiro-acesso", json={"nome": "Admin", "email": "admin@teste.com", "senha": "senha12345"})
+    assert r.status_code == 200, r.text
+
+
+def test_fluxo_completo(client):
+    assert client.get("/api/auth/estado").json() == {"precisa_configurar": True}
+    assert client.get("/api/empresas").status_code == 401
+    login(client)
+    assert client.get("/api/auth/estado").json() == {"precisa_configurar": False}
+
+    r = client.post("/api/certificados", files={"arquivo": ("c.pfx", gera_pfx(), "application/x-pkcs12")},
+                    data={"senha": "1234"})
+    assert r.status_code == 200, r.text
+    cert_id = r.json()["id"]
+
+    r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+                                           "certificado_id": cert_id, "data_abertura": "2020-01-01"})
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    assert client.post("/api/empresas", json={"cnpj": "11222333000180", "razao_social": "X"}).status_code == 422
+
+    arquivos = [("arquivos", (f"n{i}.xml", nfse(chave=str(i), numero=str(i), comp=c, valor=v, ret=ret).encode(), "text/xml"))
+                for i, (c, v, ret) in enumerate([("2026-10", "10000.00", "1"), ("2026-10", "5000.00", "2"),
+                                                 ("2026-09", "120000.00", "1")], start=1)]
+    r = client.post(f"/api/empresas/{eid}/importar-xml", files=arquivos)
+    assert r.json()["nova"] == 3
+    r = client.post(f"/api/empresas/{eid}/importar-xml", files=arquivos[:1])
+    assert r.json()["repetida"] == 1
+
+    notas = client.get(f"/api/empresas/{eid}/notas", params={"competencia": "2026-10"}).json()
+    assert notas["totais"]["quantidade"] == 2
+    assert client.get(f"/api/empresas/{eid}/competencias").json() == ["2026-10", "2026-09"]
+
+    p = client.get(f"/api/empresas/{eid}/apuracoes/2026-10/previa").json()
+    assert p["calculo"]["rbt12"] == "120000.00"
+    assert p["calculo"]["valor_das"] == "799.50"
+
+    r = client.post(f"/api/empresas/{eid}/apuracoes/2026-10")
+    assert r.json()["situacao"] == "rascunho"
+    # sem configuração do Integra Contador
+    r = client.post(f"/api/empresas/{eid}/apuracoes/2026-10/serpro", json={"transmitir": False})
+    assert r.status_code == 400
+
+    # usuário comum não acessa gestão de usuários
+    client.post("/api/usuarios", json={"nome": "Op", "email": "op@teste.com", "senha": "senha12345"})
+    client.post("/api/auth/logout")
+    r = client.post("/api/auth/login", json={"email": "op@teste.com", "senha": "senha12345"})
+    assert r.status_code == 200
+    assert client.get("/api/usuarios").status_code == 403
+    assert client.post("/api/auth/login", json={"email": "op@teste.com", "senha": "errada"}).status_code == 401

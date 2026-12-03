@@ -1,0 +1,186 @@
+import json
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, ReceitaHistorica
+from ..security import decifra, usuario_atual
+from ..services import simples
+from ..services.certificados import contexto_ssl
+from ..services.integra_contador import ClienteIntegra, ErroIntegra, montar_declaracao
+
+router = APIRouter(prefix="/api/empresas/{eid}/apuracoes", tags=["apuracao"], dependencies=[Depends(usuario_atual)])
+D = Decimal
+
+
+def _mes(comp: str) -> date:
+    try:
+        return date.fromisoformat(comp + "-01")
+    except ValueError:
+        raise HTTPException(400, "Competência deve estar no formato AAAA-MM")
+
+
+def _soma_mes(m: date, ano: int, mes: int) -> bool:
+    return m is not None and m.year == ano and m.month == mes
+
+
+def _meses_anteriores(comp: date, n=12):
+    ano, mes = comp.year, comp.month
+    for _ in range(n):
+        mes -= 1
+        if mes == 0:
+            ano, mes = ano - 1, 12
+        yield date(ano, mes, 1)
+
+
+def dados_apuracao(db: Session, e: Empresa, comp: date):
+    notas = list(db.scalars(select(NotaFiscal).where(
+        NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida", NotaFiscal.cancelada.is_(False))))
+    hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == e.id))}
+
+    def receita_do_mes(m: date) -> D:
+        if m in hist:  # valor informado manualmente prevalece
+            return hist[m].receita
+        return sum((n.valor_servico for n in notas if _soma_mes(n.competencia, m.year, m.month)), D(0))
+
+    anteriores = list(_meses_anteriores(comp))
+    rbt12 = sum((receita_do_mes(m) for m in anteriores), D(0))
+    folha12 = sum((hist[m].folha for m in anteriores if m in hist), D(0))
+
+    meses_ativ = 12
+    if e.data_abertura:
+        meses_ativ = (comp.year - e.data_abertura.year) * 12 + comp.month - e.data_abertura.month
+        meses_ativ = max(0, min(12, meses_ativ))
+
+    anexo_base = e.anexo_padrao
+    avisos = []
+    if e.fator_r:
+        anexo_base = simples.anexo_por_fator_r(folha12, rbt12)
+        razao = (folha12 / rbt12 * 100) if rbt12 else D(0)
+        avisos.append(f"Fator R = {razao:.2f}% → Anexo {anexo_base}")
+
+    do_mes = [n for n in notas if _soma_mes(n.competencia, comp.year, comp.month)]
+    parcelas = [simples.ParcelaReceita(anexo=n.anexo or anexo_base, receita=n.valor_servico, iss_retido=n.iss_retido)
+                for n in do_mes]
+    res = simples.calcular(parcelas, rbt12, meses_ativ)
+    res.avisos = avisos + res.avisos
+    if any(p.anexo == "IV" for p in parcelas):
+        res.avisos.append("Anexo IV: a CPP (INSS patronal) é recolhida fora do DAS, via GPS/DCTFWeb.")
+    return res, len(do_mes), folha12
+
+
+def _publica(a: Apuracao | None):
+    if not a:
+        return None
+    return {"id": a.id, "competencia": a.competencia.strftime("%Y-%m"), "receita_mes": str(a.receita_mes),
+            "rbt12": str(a.rbt12), "valor_das": str(a.valor_das), "situacao": a.situacao,
+            "detalhes": json.loads(a.detalhes_json),
+            "resposta_serpro": json.loads(a.resposta_serpro) if a.resposta_serpro else None,
+            "atualizado_em": a.atualizado_em}
+
+
+@router.get("")
+def listar(eid: int, db: Session = Depends(get_db)):
+    q = select(Apuracao).where(Apuracao.empresa_id == eid).order_by(Apuracao.competencia.desc())
+    return [_publica(a) for a in db.scalars(q)]
+
+
+@router.get("/{comp}/previa")
+def previa(eid: int, comp: str, db: Session = Depends(get_db)):
+    e = db.get(Empresa, eid)
+    if not e:
+        raise HTTPException(404, "Empresa não encontrada")
+    mes = _mes(comp)
+    res, qtd, folha12 = dados_apuracao(db, e, mes)
+    salva = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
+    return {"calculo": res.como_dict(), "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva)}
+
+
+@router.post("/{comp}")
+def salvar(eid: int, comp: str, db: Session = Depends(get_db)):
+    e = db.get(Empresa, eid)
+    if not e:
+        raise HTTPException(404, "Empresa não encontrada")
+    mes = _mes(comp)
+    res, _, _ = dados_apuracao(db, e, mes)
+    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
+    if a and a.situacao == "transmitida":
+        raise HTTPException(400, "Esta competência já foi transmitida. Para alterar, faça uma retificação.")
+    if not a:
+        a = Apuracao(empresa_id=eid, competencia=mes)
+        db.add(a)
+    a.receita_mes, a.rbt12, a.valor_das = res.receita_mes, res.rbt12, res.valor_das
+    a.detalhes_json = json.dumps(res.como_dict(), ensure_ascii=False)
+    a.situacao = "rascunho"
+    db.commit()
+    return _publica(a)
+
+
+# ---- Integra Contador ----
+def cliente_integra(db: Session) -> ClienteIntegra:
+    cfg = db.scalar(select(ConfigIntegra))
+    if not cfg:
+        raise HTTPException(400, "Configure o Integra Contador em Configurações")
+    if cfg.modo_teste:
+        return ClienteIntegra(cfg.cnpj_contratante, modo_teste=True)
+    if not cfg.certificado:
+        raise HTTPException(400, "Selecione o certificado do escritório nas configurações do Integra Contador")
+    ctx = contexto_ssl(decifra(cfg.certificado.pfx_cripto), decifra(cfg.certificado.senha_cripto).decode())
+    return ClienteIntegra(cfg.cnpj_contratante, decifra(cfg.consumer_key_cripto).decode(),
+                          decifra(cfg.consumer_secret_cripto).decode(), ctx)
+
+
+class PedidoSerpro(BaseModel):
+    transmitir: bool = False
+    confirmo: bool = False
+
+
+@router.post("/{comp}/serpro")
+def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depends(get_db)):
+    """Calcula no PGDAS-D (transmitir=false) ou transmite a declaração (transmitir=true)."""
+    if pedido.transmitir and not pedido.confirmo:
+        raise HTTPException(400, "Confirme a transmissão")
+    e = db.get(Empresa, eid)
+    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
+    if not e or not a:
+        raise HTTPException(400, "Salve a apuração antes de enviar ao SERPRO")
+    if a.situacao == "transmitida" and pedido.transmitir:
+        raise HTTPException(400, "Esta competência já foi transmitida")
+    det = json.loads(a.detalhes_json)
+    decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes))
+    pa = int(a.competencia.strftime("%Y%m"))
+    try:
+        resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)
+    except ErroIntegra as ex:
+        raise HTTPException(502, str(ex))
+    a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
+    a.situacao = "transmitida" if pedido.transmitir else "calculada_serpro"
+    dados = resp.get("dados") if isinstance(resp.get("dados"), dict) else {}
+    if dados.get("idDeclaracao"):
+        a.numero_declaracao = str(dados["idDeclaracao"])
+    db.commit()
+    return _publica(a)
+
+
+@router.post("/{comp}/das")
+def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
+    e = db.get(Empresa, eid)
+    if not e:
+        raise HTTPException(404, "Empresa não encontrada")
+    pa = int(_mes(comp).strftime("%Y%m"))
+    try:
+        resp = cliente_integra(db).gerar_das(e.cnpj, pa)
+    except ErroIntegra as ex:
+        raise HTTPException(502, str(ex))
+    dados = resp.get("dados")
+    pdf = None
+    if isinstance(dados, list) and dados:
+        pdf = dados[0].get("pdf")
+    elif isinstance(dados, dict):
+        pdf = dados.get("pdf")
+    return {"pdf_base64": pdf, "mensagens": resp.get("mensagens", [])}

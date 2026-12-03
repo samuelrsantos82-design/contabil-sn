@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+node_modules/
+frontend/dist/
+backend/app/static/
+build/
+dist/
+*.pfx
+*.p12
+.env

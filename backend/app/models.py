@@ -1,0 +1,128 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import (Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric,
+                        String, Text, UniqueConstraint)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def agora():
+    return datetime.now(timezone.utc)
+
+
+class Usuario(Base):
+    __tablename__ = "usuarios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    senha_hash: Mapped[str] = mapped_column(String(100))
+    admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class Certificado(Base):
+    """Certificado digital A1 (.pfx). O arquivo e a senha ficam criptografados."""
+    __tablename__ = "certificados"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    descricao: Mapped[str] = mapped_column(String(160))
+    titular: Mapped[str] = mapped_column(String(200))
+    documento: Mapped[str] = mapped_column(String(14), index=True)  # CNPJ/CPF do titular
+    validade: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    pfx_cripto: Mapped[bytes] = mapped_column(LargeBinary)
+    senha_cripto: Mapped[bytes] = mapped_column(LargeBinary)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class Empresa(Base):
+    __tablename__ = "empresas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cnpj: Mapped[str] = mapped_column(String(14), unique=True, index=True)
+    razao_social: Mapped[str] = mapped_column(String(200))
+    nome_fantasia: Mapped[str | None] = mapped_column(String(200))
+    municipio: Mapped[str | None] = mapped_column(String(120))
+    uf: Mapped[str | None] = mapped_column(String(2))
+    data_abertura: Mapped[date | None] = mapped_column(Date)
+    # Anexo padrão para as receitas de serviço (I a V)
+    anexo_padrao: Mapped[str] = mapped_column(String(3), default="III")
+    # Sujeita ao Fator R (atividades do Anexo V que podem ir ao III)
+    fator_r: Mapped[bool] = mapped_column(Boolean, default=False)
+    certificado_id: Mapped[int | None] = mapped_column(ForeignKey("certificados.id", ondelete="SET NULL"))
+    ultimo_nsu: Mapped[int] = mapped_column(Integer, default=0)
+    ultima_importacao: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+    certificado: Mapped[Certificado | None] = relationship()
+
+
+class NotaFiscal(Base):
+    __tablename__ = "notas_fiscais"
+    __table_args__ = (UniqueConstraint("empresa_id", "chave_acesso"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    chave_acesso: Mapped[str] = mapped_column(String(60))
+    nsu: Mapped[int | None] = mapped_column(Integer)
+    # "emitida" (empresa é prestadora) ou "recebida" (empresa é tomadora)
+    tipo: Mapped[str] = mapped_column(String(10), index=True)
+    numero: Mapped[str | None] = mapped_column(String(20))
+    data_emissao: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    competencia: Mapped[date | None] = mapped_column(Date, index=True)
+    prestador_doc: Mapped[str | None] = mapped_column(String(14))
+    prestador_nome: Mapped[str | None] = mapped_column(String(200))
+    tomador_doc: Mapped[str | None] = mapped_column(String(14))
+    tomador_nome: Mapped[str | None] = mapped_column(String(200))
+    municipio_incidencia: Mapped[str | None] = mapped_column(String(7))
+    codigo_servico: Mapped[str | None] = mapped_column(String(10))
+    descricao_servico: Mapped[str | None] = mapped_column(Text)
+    valor_servico: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_iss: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    iss_retido: Mapped[bool] = mapped_column(Boolean, default=False)
+    valor_liquido: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    cancelada: Mapped[bool] = mapped_column(Boolean, default=False)
+    anexo: Mapped[str | None] = mapped_column(String(3))  # sobrescreve o anexo padrão
+    xml: Mapped[str] = mapped_column(Text)
+    importado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class ReceitaHistorica(Base):
+    """Receita bruta de meses anteriores ao uso do sistema (para o RBT12)."""
+    __tablename__ = "receitas_historicas"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)  # sempre dia 1
+    receita: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    folha: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+
+
+class Apuracao(Base):
+    __tablename__ = "apuracoes"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    receita_mes: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    rbt12: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    valor_das: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    detalhes_json: Mapped[str] = mapped_column(Text)
+    # rascunho | calculada_serpro | transmitida
+    situacao: Mapped[str] = mapped_column(String(20), default="rascunho")
+    resposta_serpro: Mapped[str | None] = mapped_column(Text)
+    numero_declaracao: Mapped[str | None] = mapped_column(String(40))
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class ConfigIntegra(Base):
+    """Credenciais do Integra Contador (uma linha). Segredos criptografados."""
+    __tablename__ = "config_integra"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cnpj_contratante: Mapped[str] = mapped_column(String(14))
+    consumer_key_cripto: Mapped[bytes] = mapped_column(LargeBinary)
+    consumer_secret_cripto: Mapped[bytes] = mapped_column(LargeBinary)
+    certificado_id: Mapped[int | None] = mapped_column(ForeignKey("certificados.id", ondelete="SET NULL"))
+    modo_teste: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    certificado: Mapped[Certificado | None] = relationship()
