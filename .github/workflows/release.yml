@@ -1,9 +1,13 @@
-# Ao criar uma tag v1.2.3, gera o instalador Windows e publica no GitHub Releases.
+# Gera o instalador Windows e publica no GitHub Releases.
+# Dispara quando a versão em backend/app/__init__.py muda na branch main
+# (ou manualmente na aba Actions > release > Run workflow).
 # O sistema instalado consulta a última release e avisa o usuário da atualização.
 name: release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["backend/app/__init__.py"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -24,9 +28,16 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
+      - name: Ler versão
+        id: v
+        shell: bash
+        run: echo "versao=$(sed -E 's/.*"(.+)".*/\1/' backend/app/__init__.py)" >> "$GITHUB_OUTPUT"
       - run: choco install innosetup -y --no-progress
       - run: powershell -ExecutionPolicy Bypass -File packaging\build.ps1
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.v.outputs.versao }}
+          name: Contábil SN ${{ steps.v.outputs.versao }}
+          target_commitish: ${{ github.sha }}
           files: dist/ContabilSN-Setup-*.exe
           generate_release_notes: true

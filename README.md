@@ -56,7 +56,7 @@ cd frontend && npm install && npm run dev
 
 ## Gerar o instalador
 - Local (Windows): `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` (precisa do Inno Setup 6).
-- Automático: crie uma tag `v0.2.0` no GitHub; o workflow `.github/workflows/release.yml` gera o `.exe` e publica no Releases.
+- Automático: altere a versão em `backend/app/__init__.py` e envie para a branch `main`; o workflow `.github/workflows/release.yml` roda os testes, gera o `.exe` e publica no Releases. Também dá para rodar manualmente em Actions > release > Run workflow.
 
 ## Nuvem
 `Dockerfile` pronto: `docker build -t contabil-sn . && docker run -p 8765:8765 -v dados:/data contabil-sn`. Em produção use PostgreSQL (`CONTABIL_DATABASE_URL`), HTTPS e `CONTABIL_COOKIE_SECURE=true`.
