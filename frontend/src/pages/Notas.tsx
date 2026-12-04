@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CloudDownload, FileText, Upload, Download } from "lucide-react";
+import { CloudDownload, FileText, Upload, Download, PlugZap, CheckCircle2, XCircle } from "lucide-react";
 import { api, brl, fmtCnpj, fmtComp, fmtData, Nota } from "../api";
 import { useApp } from "../contexto";
-import { Botao, Cabecalho, Cartao, Selo, useAviso, Vazio } from "../components/ui";
+import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+
+type Tentativa = { modo: string; ok: boolean; conectou?: boolean; mensagem?: string; codigo?: string; tecnico?: string; tipo_consulta?: string };
+type Teste = {
+  empresa: string; ambiente: string; usa_procuracao: boolean;
+  certificado: { descricao: string; titular: string; documento: string };
+  tentativas: Tentativa[];
+};
 
 type Resp = { notas: Nota[]; totais: { quantidade: number; canceladas: number; valor_servico: string; valor_iss: string } };
 type Resumo = { nova: number; repetida: number; cancelada: number; ignorado: number; documentos?: number };
@@ -15,6 +22,8 @@ export default function Notas() {
   const [tipo, setTipo] = useState("emitida");
   const [dados, setDados] = useState<Resp | null>(null);
   const [buscando, setBuscando] = useState(false);
+  const [testando, setTestando] = useState(false);
+  const [teste, setTeste] = useState<Teste | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
 
   const carregar = useCallback(async () => {
@@ -47,6 +56,18 @@ export default function Notas() {
     }
   };
 
+  const testarPortal = async () => {
+    if (!empresa) return;
+    setTestando(true);
+    try {
+      setTeste(await api.post<Teste>(`/api/empresas/${empresa.id}/testar-portal`));
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    } finally {
+      setTestando(false);
+    }
+  };
+
   const enviarXml = async (files: FileList | null) => {
     if (!empresa || !files?.length) return;
     const fd = new FormData();
@@ -76,10 +97,36 @@ export default function Notas() {
         acoes={<>
           <input ref={arquivo} type="file" accept=".xml,.zip" multiple hidden onChange={(e) => enviarXml(e.target.files)} />
           <Botao variante="secundario" icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar XML/ZIP</Botao>
+          <Botao variante="secundario" icone={<PlugZap className="h-4 w-4" />} carregando={testando} onClick={testarPortal}
+            title="Verifica se o certificado e a procuração estão funcionando, sem importar nada">Testar conexão</Botao>
           <Botao icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarPortal}
             title="Usa o certificado do escritório (procuração) ou o da própria empresa">Buscar no Portal Nacional</Botao>
         </>}
       />
+
+      <Modal aberto={!!teste} titulo="Teste de conexão com o Portal Nacional" onFechar={() => setTeste(null)} largura="max-w-xl">
+        {teste && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p><span className="text-slate-500">Empresa:</span> <b>{fmtCnpj(teste.empresa)}</b></p>
+              <p><span className="text-slate-500">Certificado usado:</span> <b>{teste.certificado.titular}</b> ({fmtCnpj(teste.certificado.documento)})</p>
+              <p><span className="text-slate-500">Forma de acesso:</span> {teste.usa_procuracao ? "procuração do cliente para o escritório" : "certificado da própria empresa"}</p>
+              {teste.ambiente !== "producao" && <p className="text-amber-600">Ambiente de testes (produção restrita)</p>}
+            </div>
+            {teste.tentativas.map((t, i) => (
+              <div key={i} className="flex gap-3">
+                {t.ok ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <XCircle className={`h-5 w-5 shrink-0 ${t.conectou ? "text-amber-500" : "text-rose-500"}`} />}
+                <div>
+                  <p className="font-medium">{t.modo}{t.tipo_consulta && <span className="font-normal text-slate-500"> · acesso por {t.tipo_consulta}</span>}</p>
+                  <p className="text-slate-700">{t.mensagem}</p>
+                  {t.tecnico && <p className="mt-1 break-all font-mono text-xs text-slate-400">{t.codigo ? `${t.codigo}: ` : ""}{t.tecnico}</p>}
+                </div>
+              </div>
+            ))}
+            <p className="text-xs text-slate-500">Se der erro, tire um print desta janela e envie para o suporte.</p>
+          </div>
+        )}
+      </Modal>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">

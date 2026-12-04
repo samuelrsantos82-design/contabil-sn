@@ -52,8 +52,13 @@ def info_pfx(pfx: bytes, senha: str) -> InfoCertificado:
     return InfoCertificado(titular=nome.strip(), documento=doc, validade=cert.not_valid_after_utc)
 
 
-def contexto_ssl(pfx: bytes, senha: str) -> ssl.SSLContext:
+def contexto_ssl(pfx: bytes, senha: str, tls12: bool = False) -> ssl.SSLContext:
     """Cria um SSLContext com o certificado do cliente para autenticação mTLS.
+
+    - post_handshake_auth: servidores do governo (ADN) pedem o certificado do
+      cliente depois do handshake no TLS 1.3. Sem isso, o servidor derruba a
+      conexão ("Server disconnected without sending a response").
+    - tls12=True: modo de compatibilidade, limita ao TLS 1.2 (renegociação).
 
     O ssl do Python só carrega certificado a partir de arquivo, então gravamos um
     PEM temporário (com a chave cifrada) e o apagamos imediatamente.
@@ -65,6 +70,10 @@ def contexto_ssl(pfx: bytes, senha: str) -> ssl.SSLContext:
     for c in extras:
         pem += c.public_bytes(Encoding.PEM)
     ctx = ssl.create_default_context()
+    ctx.post_handshake_auth = True
+    if tls12:
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
     fd, caminho = tempfile.mkstemp(suffix=".pem")
     try:
         with os.fdopen(fd, "wb") as f:

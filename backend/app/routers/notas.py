@@ -13,8 +13,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
-from ..services.certificados import contexto_ssl
-from ..services.nfse_adn import ClienteADN
+from ..services.nfse_adn import ErroADN, baixar_com_certificado, diagnosticar
 from ..services.nfse_parser import chave_cancelada, ler_nfse
 
 router = APIRouter(prefix="/api", tags=["notas"], dependencies=[Depends(usuario_atual)])
@@ -54,11 +53,9 @@ def gravar_xml(db: Session, e: Empresa, xml: str, nsu: int | None = None) -> str
     return "nova"
 
 
-@router.post("/empresas/{eid}/importar-nfse")
-def importar_portal(eid: int, db: Session = Depends(get_db)):
-    """Busca no Portal Nacional (ADN) todos os documentos novos desde o último NSU."""
-    e = _empresa(db, eid)
-    # Usa o certificado da própria empresa, se houver; senão o do escritório (procuração)
+def _certificado_busca(db: Session, e: Empresa):
+    """Certificado usado na busca: o da própria empresa, se houver; senão o do
+    escritório (que precisa de procuração do cliente)."""
     cert = e.certificado
     if cert is None:
         cfg = db.scalar(select(ConfigIntegra))
@@ -67,14 +64,22 @@ def importar_portal(eid: int, db: Session = Depends(get_db)):
         raise HTTPException(400, "Cadastre o certificado do escritório em Configurações > Escritório")
     if utc(cert.validade) < datetime.now(timezone.utc):
         raise HTTPException(400, f"O certificado {cert.descricao} está vencido")
-    ctx = contexto_ssl(decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode())
-    cli = ClienteADN(ctx, get_settings().ambiente)
+    return cert
+
+
+@router.post("/empresas/{eid}/importar-nfse")
+def importar_portal(eid: int, db: Session = Depends(get_db)):
+    """Busca no Portal Nacional (ADN) todos os documentos novos desde o último NSU."""
+    e = _empresa(db, eid)
+    cert = _certificado_busca(db, e)
     try:
-        docs, ultimo = cli.baixar_tudo(e.cnpj, e.ultimo_nsu)
+        docs, ultimo, _modo = baixar_com_certificado(
+            decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode(), e.cnpj, e.ultimo_nsu,
+            get_settings().ambiente, cert.documento)
+    except ErroADN as ex:
+        raise HTTPException(502, str(ex))
     except Exception as ex:  # noqa: BLE001 - mostramos a mensagem ao usuário
         raise HTTPException(502, f"Não foi possível consultar o Portal Nacional: {ex}")
-    finally:
-        cli.close()
     resumo = {"nova": 0, "repetida": 0, "cancelada": 0, "ignorado": 0}
     for d in sorted(docs, key=lambda x: x.nsu):
         resumo[gravar_xml(db, e, d.xml, d.nsu)] += 1
@@ -82,6 +87,22 @@ def importar_portal(eid: int, db: Session = Depends(get_db)):
     e.ultima_importacao = datetime.now(timezone.utc)
     db.commit()
     return {"documentos": len(docs), "ultimo_nsu": ultimo, **resumo}
+
+
+@router.post("/empresas/{eid}/testar-portal")
+def testar_portal(eid: int, db: Session = Depends(get_db)):
+    """Testa a conexão com o Portal Nacional para esta empresa, sem gravar nada."""
+    e = _empresa(db, eid)
+    cert = _certificado_busca(db, e)
+    tent = diagnosticar(decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode(), e.cnpj,
+                        get_settings().ambiente, cert.documento)
+    return {
+        "empresa": e.cnpj,
+        "certificado": {"descricao": cert.descricao, "titular": cert.titular, "documento": cert.documento},
+        "usa_procuracao": bool(cert.documento) and cert.documento[:8] != e.cnpj[:8],
+        "ambiente": get_settings().ambiente,
+        "tentativas": tent,
+    }
 
 
 @router.post("/empresas/{eid}/importar-xml")

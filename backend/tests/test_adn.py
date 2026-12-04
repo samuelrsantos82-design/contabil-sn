@@ -1,0 +1,88 @@
+import base64
+import gzip
+
+import httpx
+import pytest
+
+from app.services import nfse_adn as adn
+from tests.conftest import nfse
+
+ESC = "99888777000166"
+CLI = "11222333000181"
+
+
+def _cli(handler, cert=ESC):
+    return adn.ClienteADN(None, "homologacao", cnpj_certificado=cert, transport=httpx.MockTransport(handler))
+
+
+def test_procuracao_envia_cnpj_consulta_e_le_lote():
+    xml = nfse()
+    b64 = base64.b64encode(gzip.compress(xml.encode())).decode()
+    vistos = []
+
+    def h(req):
+        vistos.append(dict(req.url.params))
+        assert req.headers["user-agent"] == "ContabilSN"
+        return httpx.Response(200, json={"StatusProcessamento": "DOCUMENTOS_LOCALIZADOS", "TipoConsulta": "Procuracao",
+                                         "LoteDFe": [{"NSU": 3, "ChaveAcesso": "X", "TipoDocumento": "NFSE",
+                                                      "ArquivoXml": b64}]})
+    docs, ultimo = _cli(h).baixar_tudo(CLI, 0)
+    assert vistos[0] == {"cnpjConsulta": CLI, "lote": "true"}
+    assert ultimo == 3 and docs[0].xml == xml
+
+
+def test_certificado_da_propria_empresa_nao_envia_cnpj():
+    vistos = []
+
+    def h(req):
+        vistos.append(dict(req.url.params))
+        return httpx.Response(404, json={"StatusProcessamento": "NENHUM_DOCUMENTO_LOCALIZADO"})
+    assert _cli(h, cert=CLI).baixar_tudo(CLI, 0) == ([], 0)
+    assert "cnpjConsulta" not in vistos[0]
+
+
+def test_sem_procuracao_mensagem_clara():
+    def h(req):
+        return httpx.Response(400, json={"StatusProcessamento": "REJEICAO", "Erros": [
+            {"Codigo": "E2245", "Descricao": f"Não há procuração da inscrição {CLI} para a inscrição {ESC}"}]})
+    with pytest.raises(adn.ErroADN) as ex:
+        _cli(h).baixar_tudo(CLI, 0)
+    assert ex.value.codigo == "E2245"
+    assert "procuração" in str(ex.value) and "Receita Federal" in str(ex.value)
+
+
+def test_desconexao_tenta_tls12():
+    modos = []
+
+    def fabrica(pfx, senha, modo, amb, cert):
+        modos.append(modo)
+
+        def h(req):
+            if modo == "padrao":
+                raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return httpx.Response(404, json={"StatusProcessamento": "NENHUM_DOCUMENTO_LOCALIZADO"})
+        return adn.ClienteADN(None, amb, cnpj_certificado=cert, transport=httpx.MockTransport(h))
+
+    docs, ultimo, modo = adn.baixar_com_certificado(b"", "", CLI, 5, "homologacao", ESC, fabrica=fabrica)
+    assert modos == ["padrao", "tls12"] and modo == "tls12" and ultimo == 5
+
+
+def test_desconexao_nos_dois_modos():
+    def fabrica(pfx, senha, modo, amb, cert):
+        def h(req):
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return adn.ClienteADN(None, amb, cnpj_certificado=cert, transport=httpx.MockTransport(h))
+    with pytest.raises(adn.FalhaConexao):
+        adn.baixar_com_certificado(b"", "", CLI, 0, "homologacao", ESC, fabrica=fabrica)
+    tent = adn.diagnosticar(b"", "", CLI, "homologacao", ESC, fabrica=fabrica)
+    assert len(tent) == 2 and not any(t["ok"] for t in tent)
+
+
+def test_contexto_tls12_e_post_handshake():
+    import ssl
+
+    from app.services.certificados import contexto_ssl
+    from tests.test_certificado import gera_pfx
+    ctx = contexto_ssl(gera_pfx(), "1234", tls12=True)
+    assert ctx.post_handshake_auth is True
+    assert ctx.maximum_version == ssl.TLSVersion.TLSv1_2
