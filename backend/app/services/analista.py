@@ -1,14 +1,20 @@
-"""Analista: classifica CNAEs para o Simples Nacional com o Claude (API da Anthropic).
+"""Analista: classifica CNAEs para o Simples Nacional com o Google Gemini (cota gratuita).
 
+A chave é criada de graça no Google AI Studio (https://aistudio.google.com/apikey).
 A classificação é uma sugestão. O usuário pode alterar qualquer CNAE manualmente.
 """
+import json
+import time
 from typing import Literal
 
-import anthropic
-from pydantic import BaseModel
+from google import genai
+from google.genai import errors, types
+from pydantic import BaseModel, ValidationError
 
-MODELO = "claude-opus-5-5"
+MODELO_PADRAO = "gemini-3.8-flash"
 TAMANHO_LOTE = 50
+# A cota gratuita permite poucas chamadas por minuto: espaçamos os lotes
+INTERVALO_ENTRE_LOTES = 7
 
 INSTRUCOES = """Você é um contador especialista no Simples Nacional (LC 123/2006, com a redação da LC 155/2016, e Resolução CGSN nº 140/2018).
 Para cada subclasse CNAE recebida, classifique:
@@ -40,35 +46,51 @@ class ErroAnalista(RuntimeError):
     pass
 
 
-def classificar(cnaes: list[tuple[str, str]], api_key: str | None = None,
-                cliente: anthropic.Anthropic | None = None) -> list[Classificacao]:
-    """cnaes: lista de (codigo, descricao). Envia um lote ao Claude e devolve a classificação."""
-    client = cliente or (anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic())
-    lista = "\n".join(f"{c} - {d}" for c, d in cnaes)
+def _ler(resp) -> Resposta:
+    if isinstance(getattr(resp, "parsed", None), Resposta):
+        return resp.parsed
     try:
-        resp = client.beta.messages.parse(
-            model=MODELO,
-            max_tokens=16000,
-            system=INSTRUCOES,
-            messages=[{"role": "user", "content": f"Classifique estes CNAEs:\n{lista}"}],
-            output_format=Resposta,
-            output_config={"effort": "high"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
-    except anthropic.AuthenticationError:
-        raise ErroAnalista("Chave da API da Anthropic inválida. Confira em Configurações > Analista.")
-    except anthropic.PermissionDeniedError:
-        raise ErroAnalista("A chave da API não tem permissão para usar o modelo.")
-    except anthropic.RateLimitError:
-        raise ErroAnalista("Limite de uso da API atingido. Tente novamente em alguns minutos.")
-    except anthropic.APIStatusError as e:
-        raise ErroAnalista(f"Erro na API da Anthropic ({e.status_code}): {e.message}")
-    except anthropic.APIConnectionError:
-        raise ErroAnalista("Sem conexão com a API da Anthropic.")
-    if resp.stop_reason == "refusal":
-        raise ErroAnalista("O Analista recusou este lote.")
-    if resp.stop_reason == "max_tokens" or resp.parsed_output is None:
-        raise ErroAnalista("Resposta do Analista incompleta.")
+        return Resposta.model_validate(json.loads(resp.text or ""))
+    except (ValueError, ValidationError):
+        raise ErroAnalista("Resposta do Analista incompleta ou fora do formato.")
+
+
+def classificar(cnaes: list[tuple[str, str]], api_key: str | None = None, modelo: str | None = None,
+                cliente=None, tentativas: int = 3) -> list[Classificacao]:
+    """cnaes: lista de (codigo, descricao). Envia um lote ao Gemini e devolve a classificação."""
+    client = cliente or (genai.Client(api_key=api_key) if api_key else genai.Client())
+    lista = "\n".join(f"{c} - {d}" for c, d in cnaes)
+    config = types.GenerateContentConfig(
+        system_instruction=INSTRUCOES,
+        response_mime_type="application/json",
+        response_schema=Resposta,
+        temperature=0,
+    )
+    for i in range(tentativas):
+        try:
+            resp = client.models.generate_content(
+                model=modelo or MODELO_PADRAO,
+                contents=f"Classifique estes CNAEs:\n{lista}",
+                config=config,
+            )
+            break
+        except errors.ClientError as e:
+            if e.code == 429 and i < tentativas - 1:
+                time.sleep(30 * (i + 1))  # limite por minuto da cota gratuita
+                continue
+            if e.code == 429:
+                raise ErroAnalista("Cota gratuita do Gemini esgotada por agora. Tente de novo mais tarde (a cota diária renova à meia-noite do Pacífico).")
+            if e.code in (400, 401, 403) and "key" in str(e).lower():
+                raise ErroAnalista("Chave do Google Gemini inválida. Confira em Configurações > Analista.")
+            if e.code == 404:
+                raise ErroAnalista(f"Modelo {modelo or MODELO_PADRAO} não encontrado. Ajuste em Configurações > Analista.")
+            raise ErroAnalista(f"Erro na API do Gemini ({e.code}): {getattr(e, 'message', e)}")
+        except errors.ServerError as e:
+            if i < tentativas - 1:
+                time.sleep(5 * (i + 1))
+                continue
+            raise ErroAnalista(f"Gemini indisponível no momento ({e.code}). Tente mais tarde.")
+        except OSError:
+            raise ErroAnalista("Sem conexão com a API do Gemini.")
     pedidos = {c for c, _ in cnaes}
-    return [i for i in resp.parsed_output.itens if i.codigo in pedidos]
+    return [i for i in _ler(resp).itens if i.codigo in pedidos]

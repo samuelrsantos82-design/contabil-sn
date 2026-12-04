@@ -175,8 +175,8 @@ export default function CnaePagina() {
       </Cartao>
 
       <Modal aberto={analistaAberto} titulo="Analista (IA)" onFechar={() => setAnalistaAberto(false)}>
-        <p className="text-sm text-slate-600">O Analista usa inteligência artificial (Claude) para sugerir, para cada CNAE, se é permitido no Simples, o anexo e se depende do Fator R, citando o fundamento da LC 123. <b>Confira as sugestões</b>: você pode mudar qualquer uma na tabela.</p>
-        <p className="mt-2 text-xs text-slate-400">CNAEs alterados à mão não são reclassificados. Cada lote de 50 CNAEs é uma chamada paga à API da Anthropic.</p>
+        <p className="text-sm text-slate-600">O Analista usa inteligência artificial (Google Gemini, cota gratuita) para sugerir, para cada CNAE, se é permitido no Simples, o anexo e se depende do Fator R, citando o fundamento da LC 123. <b>Confira as sugestões</b>: você pode mudar qualquer uma na tabela.</p>
+        <p className="mt-2 text-xs text-slate-400">CNAEs alterados à mão não são reclassificados. Cada lote de 50 CNAEs é uma chamada; para respeitar a cota gratuita, os lotes são enviados com intervalo, então listas grandes levam alguns minutos.</p>
         <div className="mt-5 space-y-2">
           <Botao className="w-full" onClick={() => iniciarAnalista("minhas")}>Classificar os CNAEs das minhas empresas</Botao>
           <Botao variante="secundario" className="w-full" onClick={() => iniciarAnalista("pendentes")}>Classificar todos os não classificados ({r.pendente ?? 0})</Botao>

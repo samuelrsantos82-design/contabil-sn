@@ -6,7 +6,7 @@ Sistema para escritórios contábeis que atendem empresas do **Simples Nacional*
 - **Importação de NFS-e** direto do **Portal Nacional da NFS-e** (API de Distribuição do ADN), com o certificado A1 de cada empresa. Também aceita XML/ZIP enviados manualmente.
 - **Apuração do Simples Nacional**: prévia calculada no sistema (RBT12, faixa, alíquota efetiva, repartição dos tributos, ISS retido, Fator R) e cálculo/transmissão oficial do **PGDAS-D** e geração do **DAS** via **Integra Contador (SERPRO)**.
 - **Empresas**: cadastro com Código e CNPJ; razão social, início de atividades, endereço e CNAEs são preenchidos pela base pública da Receita ([OpenCNPJ](https://opencnpj.org)). Importação e exportação em Excel (a importação exige só Código e CNPJ).
-- **CNAE**: base oficial de subclasses do IBGE com a classificação para o Simples (permitido, vedado ou ambíguo; anexo; Fator R). O botão **Analista** sugere a classificação com IA (Claude, API da Anthropic) e tudo pode ser alterado à mão. O anexo padrão de cada empresa segue o CNAE principal, a menos que seja fixado manualmente.
+- **CNAE**: base oficial de subclasses do IBGE com a classificação para o Simples (permitido, vedado ou ambíguo; anexo; Fator R). O botão **Analista** sugere a classificação com IA (Google Gemini, cota gratuita) e tudo pode ser alterado à mão. O anexo padrão de cada empresa segue o CNAE principal, a menos que seja fixado manualmente.
 - Cadastro de usuários (administrador e operador) e certificados (guardados criptografados). As NFS-e são buscadas com o certificado do escritório (procuração) ou, se cadastrado, com o da própria empresa.
 
 ## Como usar no dia a dia (Windows)
@@ -23,7 +23,7 @@ Sistema para escritórios contábeis que atendem empresas do **Simples Nacional*
 | Para | O quê |
 |---|---|
 | Buscar NFS-e no Portal Nacional | Certificado **e-CNPJ A1 (.pfx)** do escritório com procuração dos clientes (ou o certificado de cada empresa) |
-| Analista (IA) dos CNAEs | Chave da API da Anthropic, criada em console.anthropic.com (cobrança por uso) |
+| Analista (IA) dos CNAEs | Chave gratuita do Google Gemini, criada em https://aistudio.google.com/apikey |
 | Integra Contador | Contrato na [Loja SERPRO](https://loja.serpro.gov.br/integracontador) → **Consumer Key** e **Consumer Secret**; **e-CNPJ A1 do escritório**; **procuração eletrônica no e-CAC** de cada cliente para o escritório |
 
 O Integra Contador tem um **modo demonstração** (dados fictícios, sem custo) ativado por padrão em Configurações.

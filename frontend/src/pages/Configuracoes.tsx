@@ -121,30 +121,41 @@ function Atualizacao() {
 
 function Analista() {
   const avisar = useAviso();
-  const [cfg, setCfg] = useState<{ configurado: boolean; final: string | null } | null>(null);
+  const [cfg, setCfg] = useState<{ configurado: boolean; final: string | null; modelo: string; modelo_padrao: string } | null>(null);
   const [chave, setChave] = useState("");
-  useEffect(() => { api.get<any>("/api/sistema/analista").then(setCfg); }, []);
+  const [modelo, setModelo] = useState("");
+  useEffect(() => { api.get<any>("/api/sistema/analista").then((c) => { setCfg(c); setModelo(c.modelo); }); }, []);
   const salvar = async (remover = false) => {
     try {
-      setCfg(await api.put("/api/sistema/analista", remover ? { remover: true } : { api_key: chave }));
-      setChave("");
-      avisar("ok", remover ? "Chave removida" : "Chave salva");
+      const c = await api.put<any>("/api/sistema/analista", remover ? { remover: true } : { api_key: chave || null, modelo });
+      setCfg(c); setModelo(c.modelo); setChave("");
+      avisar("ok", remover ? "Chave removida" : "Configuração salva");
     } catch (ex) {
       avisar("erro", (ex as Error).message);
     }
   };
   return (
-    <Cartao titulo="Analista (IA)" acoes={cfg?.configurado ? <Selo cor="verde">chave ...{cfg.final}</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
-      <p className="mb-4 text-sm text-slate-500">
-        O Analista classifica os CNAEs (anexo, Fator R e vedações) usando o Claude. Crie uma chave em{" "}
-        <a className="text-emerald-700 underline" href="https://console.anthropic.com/settings/keys" target="_blank">console.anthropic.com</a> (cobrança por uso, direto na sua conta Anthropic).
-      </p>
-      <Campo rotulo="Chave da API da Anthropic" dica="Guardada criptografada neste computador">
-        <input type="password" className="input" value={chave} onChange={(e) => setChave(e.target.value)} placeholder={cfg?.configurado ? "Deixe em branco para manter" : "sk-ant-..."} autoComplete="off" />
+    <Cartao titulo="Analista (IA) - Google Gemini" acoes={cfg?.configurado ? <Selo cor="verde">chave ...{cfg.final}</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
+      <div className="mb-4 space-y-2 text-sm text-slate-500">
+        <p>O Analista classifica os CNAEs (anexo, Fator R e vedações) usando o Google Gemini, na <b>cota gratuita</b>. Para criar a chave:</p>
+        <ol className="list-decimal space-y-0.5 pl-5">
+          <li>Abra o <a className="text-emerald-700 underline" href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a> e entre com sua conta Google</li>
+          <li>Clique em <b>Create API key</b> (ou "Criar chave de API")</li>
+          <li>Copie a chave (começa com <code>AIza</code>) e cole abaixo</li>
+        </ol>
+        <p className="text-xs text-slate-400">Na cota gratuita o Google pode usar os dados enviados para melhorar seus produtos. O Analista envia apenas códigos e descrições públicas de CNAE.</p>
+      </div>
+      <Campo rotulo="Chave da API do Gemini" dica="Guardada criptografada neste computador">
+        <input type="password" className="input" value={chave} onChange={(e) => setChave(e.target.value)} placeholder={cfg?.configurado ? "Deixe em branco para manter" : "AIza..."} autoComplete="off" />
       </Campo>
+      <div className="mt-3">
+        <Campo rotulo="Modelo" dica={`Padrão: ${cfg?.modelo_padrao ?? ""}. Só mude se o Google descontinuar o modelo.`}>
+          <input className="input" value={modelo} onChange={(e) => setModelo(e.target.value)} />
+        </Campo>
+      </div>
       <div className="mt-4 flex justify-end gap-2">
-        {cfg?.configurado && <Botao variante="fantasma" onClick={() => salvar(true)}>Remover</Botao>}
-        <Botao onClick={() => salvar()} disabled={!chave}>Salvar</Botao>
+        {cfg?.configurado && <Botao variante="fantasma" onClick={() => salvar(true)}>Remover chave</Botao>}
+        <Botao onClick={() => salvar()}>Salvar</Botao>
       </div>
     </Cartao>
   );

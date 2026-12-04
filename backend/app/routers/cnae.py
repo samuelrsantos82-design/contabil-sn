@@ -1,4 +1,6 @@
+import os
 import threading
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -121,17 +123,19 @@ class PedidoAnalista(BaseModel):
     refazer_manuais: bool = False
 
 
-def _executar(codigos: list[str], api_key: str | None):
+def _executar(codigos: list[str], api_key: str | None, modelo: str | None = None):
     Sessao = dbmod._Session
     for i in range(0, len(codigos), analista.TAMANHO_LOTE):
         lote = codigos[i:i + analista.TAMANHO_LOTE]
+        if i:
+            time.sleep(analista.INTERVALO_ENTRE_LOTES)
         with Sessao() as db:
             pares = [(c.codigo, c.descricao) for c in db.scalars(select(Cnae).where(Cnae.codigo.in_(lote)))]
             try:
-                res = analista.classificar(pares, api_key=api_key)
+                res = analista.classificar(pares, api_key=api_key, modelo=modelo)
             except analista.ErroAnalista as ex:
                 _trabalho["erros"].append(str(ex))
-                if "inválida" in str(ex) or "permissão" in str(ex):
+                if "inválida" in str(ex) or "esgotada" in str(ex) or "não encontrado" in str(ex):
                     break
                 continue
             except Exception as ex:  # noqa: BLE001
@@ -159,9 +163,10 @@ def _executar(codigos: list[str], api_key: str | None):
 
 @router.post("/analista")
 def iniciar_analista(pedido: PedidoAnalista, db: Session = Depends(get_db)):
-    api_key = configuracoes.ler(db, "anthropic_api_key")
-    if not api_key and not __import__("os").environ.get("ANTHROPIC_API_KEY"):
-        raise HTTPException(400, "Configure a chave da API da Anthropic em Configurações > Analista (IA)")
+    api_key = configuracoes.ler(db, "gemini_api_key")
+    modelo = configuracoes.ler(db, "gemini_modelo")
+    if not api_key and not os.environ.get("GEMINI_API_KEY") and not os.environ.get("GOOGLE_API_KEY"):
+        raise HTTPException(400, "Configure a chave gratuita do Google Gemini em Configurações > Analista (IA)")
     q = select(Cnae.codigo)
     if pedido.escopo == "codigos":
         q = q.where(Cnae.codigo.in_(pedido.codigos))
@@ -179,7 +184,7 @@ def iniciar_analista(pedido: PedidoAnalista, db: Session = Depends(get_db)):
             raise HTTPException(409, "O Analista já está trabalhando. Aguarde terminar.")
         _trabalho.update(rodando=True, total=len(codigos), feitos=0, erros=[],
                          inicio=datetime.now(timezone.utc).isoformat(), fim=None)
-    threading.Thread(target=_executar, args=(codigos, api_key), daemon=True).start()
+    threading.Thread(target=_executar, args=(codigos, api_key, modelo), daemon=True).start()
     return status_analista()
 
 

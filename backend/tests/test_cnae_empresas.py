@@ -91,35 +91,38 @@ def test_anexo_manual_nao_e_sobrescrito(client, monkeypatch):
     assert client.get(f"/api/empresas/{eid}").json()["anexo_padrao"] == "I"
 
 
-class _Resp:
+class _RespGemini:
     def __init__(self, itens):
-        self.stop_reason = "end_turn"
-        self.parsed_output = analista.Resposta(itens=itens)
+        self.parsed = analista.Resposta(itens=itens)
+        self.text = self.parsed.model_dump_json()
 
 
-class _ClienteFalso:
+class _GeminiFalso:
     def __init__(self):
-        self.beta = self
-        self.messages = self
+        self.models = self
         self.chamadas = []
 
-    def parse(self, **kw):
-        self.chamadas.append(kw)
-        cods = [l.split(" - ")[0] for l in kw["messages"][0]["content"].splitlines()[1:]]
-        return _Resp([analista.Classificacao(codigo=c, situacao="permitido", anexo="III", fator_r=False,
-                                             justificativa="LC 123") for c in cods])
+    def generate_content(self, model, contents, config):
+        self.chamadas.append({"model": model, "contents": contents, "config": config})
+        cods = [l.split(" - ")[0] for l in contents.splitlines()[1:]]
+        return _RespGemini([analista.Classificacao(codigo=c, situacao="permitido", anexo="III", fator_r=False,
+                                                   justificativa="LC 123") for c in cods])
 
 
 def test_analista_classifica(client, monkeypatch):
     login(client)
-    falso = _ClienteFalso()
+    falso = _GeminiFalso()
     original = analista.classificar
-    monkeypatch.setattr(analista, "classificar", lambda pares, api_key=None: original(pares, cliente=falso))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(analista, "classificar",
+                        lambda pares, api_key=None, modelo=None: original(pares, modelo=modelo, cliente=falso))
     client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A",
                                        "cnaes": [{"codigo": "6920601", "descricao": "Contab", "principal": True}]})
     assert client.post("/api/cnaes/analista", json={}).status_code == 400  # sem chave
-    client.put("/api/sistema/analista", json={"api_key": "sk-ant-teste"})
-    assert client.get("/api/sistema/analista").json() == {"configurado": True, "final": "este"}
+    client.put("/api/sistema/analista", json={"api_key": "AIza-teste"})
+    cfg = client.get("/api/sistema/analista").json()
+    assert cfg["configurado"] and cfg["final"] == "este" and cfg["modelo"] == analista.MODELO_PADRAO
     r = client.post("/api/cnaes/analista", json={"escopo": "minhas"})
     assert r.status_code == 200, r.text
     import time
@@ -131,8 +134,25 @@ def test_analista_classifica(client, monkeypatch):
     assert st["feitos"] == 1 and st["erros"] == []
     c = client.get("/api/cnaes", params={"busca": "6920"}).json()["itens"][0]
     assert c["origem"] == "analista" and c["anexo"] == "III"
-    assert falso.chamadas[0]["model"] == "claude-opus-5-5"
+    assert falso.chamadas[0]["model"] == analista.MODELO_PADRAO
+    assert falso.chamadas[0]["config"].response_schema is analista.Resposta
     assert client.get("/api/empresas").json()[0]["anexo_padrao"] == "III"
+
+
+def test_analista_cota_esgotada(monkeypatch):
+    from google.genai import errors
+
+    class Lotado:
+        models = None
+
+        def generate_content(self, **kw):
+            raise errors.ClientError(429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    c = Lotado()
+    c.models = c
+    monkeypatch.setattr(analista.time, "sleep", lambda s: None)
+    import pytest
+    with pytest.raises(analista.ErroAnalista, match="Cota gratuita"):
+        analista.classificar([("6920601", "Contab")], cliente=c)
 
 
 def test_migracao_adiciona_colunas(tmp_path, monkeypatch):
