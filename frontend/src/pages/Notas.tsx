@@ -15,7 +15,10 @@ type Resp = { notas: Nota[]; totais: { quantidade: number; canceladas: number; v
 type Resumo = { nova: number; repetida: number; cancelada: number; ignorado: number; documentos?: number };
 
 export default function Notas() {
-  const { empresa, recarregarEmpresas } = useApp();
+  const { empresa, empresas, todas, recarregarEmpresas } = useApp();
+  const eid = todas ? 0 : empresa?.id;
+  const [progresso, setProgresso] = useState("");
+  const [falhas, setFalhas] = useState<{ nome: string; erro: string }[] | null>(null);
   const avisar = useAviso();
   const [comps, setComps] = useState<string[]>([]);
   const [comp, setComp] = useState("");
@@ -27,21 +30,44 @@ export default function Notas() {
   const arquivo = useRef<HTMLInputElement>(null);
 
   const carregar = useCallback(async () => {
-    if (!empresa) return;
-    const cs = await api.get<string[]>(`/api/empresas/${empresa.id}/competencias`);
+    if (eid === undefined) return;
+    const cs = await api.get<string[]>(`/api/empresas/${eid}/competencias`);
     setComps(cs);
     const c = comp && cs.includes(comp) ? comp : cs[0] ?? "";
     setComp(c);
     const qs = new URLSearchParams({ ...(c && { competencia: c }), ...(tipo && { tipo }) });
-    setDados(await api.get<Resp>(`/api/empresas/${empresa.id}/notas?${qs}`));
-  }, [empresa, comp, tipo]);
+    setDados(await api.get<Resp>(`/api/empresas/${eid}/notas?${qs}`));
+  }, [eid, comp, tipo]);
 
   useEffect(() => { carregar(); }, [carregar]);
 
   const resumo = (r: Resumo) =>
     `${r.nova} nova(s), ${r.repetida} já existente(s)${r.cancelada ? `, ${r.cancelada} cancelamento(s)` : ""}${r.ignorado ? `, ${r.ignorado} ignorado(s)` : ""}.`;
 
+  const buscarTodas = async () => {
+    setBuscando(true);
+    const ativas = empresas.filter((e) => e.ativa);
+    const soma: Resumo = { nova: 0, repetida: 0, cancelada: 0, ignorado: 0 };
+    const erros: { nome: string; erro: string }[] = [];
+    for (const [i, e] of ativas.entries()) {
+      setProgresso(`${i + 1}/${ativas.length}`);
+      try {
+        const r = await api.post<Resumo>(`/api/empresas/${e.id}/importar-nfse`);
+        soma.nova += r.nova; soma.repetida += r.repetida; soma.cancelada += r.cancelada; soma.ignorado += r.ignorado;
+      } catch (ex) {
+        erros.push({ nome: `${e.codigo ? e.codigo + " · " : ""}${e.razao_social}`, erro: (ex as Error).message });
+      }
+    }
+    setProgresso("");
+    setBuscando(false);
+    avisar(erros.length ? "erro" : "ok", `Portal Nacional (${ativas.length} empresas): ${resumo(soma)}${erros.length ? ` ${erros.length} empresa(s) com erro.` : ""}`);
+    if (erros.length) setFalhas(erros);
+    await recarregarEmpresas();
+    await carregar();
+  };
+
   const buscarPortal = async () => {
+    if (todas) return buscarTodas();
     if (!empresa) return;
     setBuscando(true);
     try {
@@ -69,11 +95,11 @@ export default function Notas() {
   };
 
   const enviarXml = async (files: FileList | null) => {
-    if (!empresa || !files?.length) return;
+    if (eid === undefined || !files?.length) return;
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append("arquivos", f));
     try {
-      const r = await api.post<Resumo>(`/api/empresas/${empresa.id}/importar-xml`, fd);
+      const r = await api.post<Resumo>(`/api/empresas/${eid}/importar-xml`, fd);
       avisar("ok", `Importação: ${resumo(r)}`);
       await carregar();
     } catch (e) {
@@ -87,22 +113,34 @@ export default function Notas() {
     carregar();
   };
 
-  if (!empresa) return <Vazio icone={<FileText />} titulo="Cadastre uma empresa primeiro" />;
+  if (!empresa && !todas) return <Vazio icone={<FileText />} titulo="Cadastre uma empresa primeiro" />;
 
   return (
     <>
       <Cabecalho
         titulo="Notas fiscais de serviço"
-        subtitulo={`${empresa.razao_social} · ${fmtCnpj(empresa.cnpj)}`}
+        subtitulo={todas ? `Todas as empresas (${empresas.length})` : `${empresa!.razao_social} · ${fmtCnpj(empresa!.cnpj)}`}
         acoes={<>
           <input ref={arquivo} type="file" accept=".xml,.zip" multiple hidden onChange={(e) => enviarXml(e.target.files)} />
           <Botao variante="secundario" icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar XML/ZIP</Botao>
-          <Botao variante="secundario" icone={<PlugZap className="h-4 w-4" />} carregando={testando} onClick={testarPortal}
-            title="Verifica se o certificado e a procuração estão funcionando, sem importar nada">Testar conexão</Botao>
+          {!todas && <Botao variante="secundario" icone={<PlugZap className="h-4 w-4" />} carregando={testando} onClick={testarPortal}
+            title="Verifica se o certificado e a procuração estão funcionando, sem importar nada">Testar conexão</Botao>}
           <Botao icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarPortal}
-            title="Usa o certificado do escritório (procuração) ou o da própria empresa">Buscar no Portal Nacional</Botao>
+            title={todas ? "Busca as notas de todas as empresas, uma por vez" : "Usa o certificado do escritório (procuração) ou o da própria empresa"}>
+            {todas ? `Buscar no Portal (todas)${progresso ? ` ${progresso}` : ""}` : "Buscar no Portal Nacional"}</Botao>
         </>}
       />
+
+      <Modal aberto={!!falhas} titulo="Empresas que não foram buscadas" onFechar={() => setFalhas(null)} largura="max-w-2xl">
+        <div className="max-h-[60vh] space-y-3 overflow-y-auto text-sm">
+          {falhas?.map((f, i) => (
+            <div key={i} className="rounded-lg border border-rose-100 bg-rose-50/50 p-3">
+              <p className="font-medium">{f.nome}</p>
+              <p className="text-slate-600">{f.erro}</p>
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       <Modal aberto={!!teste} titulo="Teste de conexão com o Portal Nacional" onFechar={() => setTeste(null)} largura="max-w-xl">
         {teste && (
@@ -153,10 +191,11 @@ export default function Notas() {
         ) : (
           <div className="-m-5 overflow-x-auto">
             <table className="tabela">
-              <thead><tr><th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th>Anexo</th>}<th></th></tr></thead>
+              <thead><tr>{todas && <th>Empresa</th>}<th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th>Anexo</th>}<th></th></tr></thead>
               <tbody>
                 {dados.notas.map((n) => (
                   <tr key={n.id} className={n.cancelada ? "opacity-50" : ""}>
+                    {todas && <td><p className="max-w-44 truncate text-xs font-medium" title={n.empresa_nome}>{n.empresa_nome}</p></td>}
                     <td className="font-medium">{n.numero}{n.cancelada && <> <Selo cor="vermelho">cancelada</Selo></>}</td>
                     <td>{fmtData(n.data_emissao)}</td>
                     <td><p className="max-w-56 truncate">{tipo === "emitida" ? n.tomador_nome : n.prestador_nome}</p><p className="font-mono text-xs text-slate-400">{fmtCnpj(tipo === "emitida" ? n.tomador_doc : n.prestador_doc)}</p></td>

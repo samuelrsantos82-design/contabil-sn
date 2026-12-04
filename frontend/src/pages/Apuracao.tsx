@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertTriangle, Calculator, FileDown, Save, Send, ShieldCheck } from "lucide-react";
 import { api, brl, compAtual, fmtCnpj } from "../api";
@@ -17,7 +17,7 @@ const SITUACAO: Record<string, [string, "slate" | "azul" | "verde"]> = {
 };
 
 export default function Apuracao() {
-  const { empresa } = useApp();
+  const { empresa, todas, setEmpresaId } = useApp();
   const avisar = useAviso();
   const [params] = useSearchParams();
   const [comp, setComp] = useState(params.get("comp") || compAtual());
@@ -62,6 +62,7 @@ export default function Apuracao() {
     a.click();
   }, "DAS gerado");
 
+  if (todas) return <ApuracaoTodas comp={comp} setComp={setComp} abrir={setEmpresaId} />;
   if (!empresa) return <Vazio icone={<Calculator />} titulo="Cadastre uma empresa primeiro" />;
   const c = previa?.calculo;
   const s = previa?.salva;
@@ -170,5 +171,61 @@ function Etapa({ n, titulo, texto, children }: { n: number; titulo: string; text
       <p className="mb-2 mt-0.5 text-xs text-slate-500">{texto}</p>
       {children}
     </div>
+  );
+}
+
+type LinhaTodas = {
+  empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; receita_mes: string | null;
+  rbt12: string | null; valor_das: string | null; quantidade_notas: number; erro: string | null;
+  situacao: string | null; das_gerado: boolean;
+};
+
+function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: string) => void; abrir: (id: number) => void }) {
+  const avisar = useAviso();
+  const [linhas, setLinhas] = useState<LinhaTodas[] | null>(null);
+
+  useEffect(() => {
+    if (!comp) return;
+    setLinhas(null);
+    api.get<LinhaTodas[]>(`/api/esteira/apuracoes?competencia=${comp}`).then(setLinhas).catch((e) => avisar("erro", (e as Error).message));
+  }, [comp, avisar]);
+
+  const totais = useMemo(() => (linhas ?? []).reduce((t, l) => ({
+    receita: t.receita + Number(l.receita_mes ?? 0), das: t.das + Number(l.valor_das ?? 0), notas: t.notas + l.quantidade_notas,
+  }), { receita: 0, das: 0, notas: 0 }), [linhas]);
+
+  return (
+    <>
+      <Cabecalho titulo="Apuração do Simples Nacional" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · clique numa empresa para apurar`}
+        acoes={<div className="w-48"><input type="month" className="input" value={comp} onChange={(e) => setComp(e.target.value)} /></div>} />
+      {linhas && (
+        <>
+          <div className="mb-6 grid gap-4 sm:grid-cols-3">
+            <Indicador rotulo="Receita do mês (todas)" valor={brl(totais.receita)} sub={`${totais.notas} nota(s) emitida(s)`} />
+            <Indicador rotulo="Empresas apuradas" valor={`${linhas.filter((l) => l.situacao).length} de ${linhas.length}`} />
+            <Indicador rotulo="DAS estimado (todas)" valor={brl(totais.das)} destaque sub="Prévia calculada no sistema" />
+          </div>
+          <Cartao>
+            <div className="-m-5 overflow-x-auto">
+              <table className="tabela">
+                <thead><tr><th>Empresa</th><th className="text-right">Notas</th><th className="text-right">Receita do mês</th><th className="text-right">RBT12</th><th className="text-right">DAS estimado</th><th>Situação</th></tr></thead>
+                <tbody>
+                  {linhas.map((l) => (
+                    <tr key={l.empresa_id} className="cursor-pointer hover:bg-emerald-50/50" onClick={() => abrir(l.empresa_id)}>
+                      <td><p className="max-w-72 truncate font-medium">{l.razao_social}</p><p className="font-mono text-xs text-slate-400">{l.codigo ? `${l.codigo} · ` : ""}{fmtCnpj(l.cnpj)}</p></td>
+                      <td className="text-right tabular-nums">{l.quantidade_notas}</td>
+                      <td className="text-right tabular-nums">{l.erro ? "—" : brl(l.receita_mes)}</td>
+                      <td className="text-right tabular-nums text-slate-500">{l.erro ? "—" : brl(l.rbt12)}</td>
+                      <td className="text-right font-medium tabular-nums">{l.erro ? <span className="text-xs text-rose-600" title={l.erro}>erro no cálculo</span> : brl(l.valor_das)}</td>
+                      <td>{l.das_gerado ? <Selo cor="verde">DAS gerado</Selo> : l.situacao ? <Selo cor={SITUACAO[l.situacao]?.[1]}>{SITUACAO[l.situacao]?.[0]}</Selo> : <Selo>Não apurada</Selo>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Cartao>
+        </>
+      )}
+    </>
   );
 }

@@ -108,17 +108,28 @@ def testar_portal(eid: int, db: Session = Depends(get_db)):
 @router.post("/empresas/{eid}/importar-xml")
 async def importar_arquivos(eid: int, arquivos: list[UploadFile] = File(...), db: Session = Depends(get_db)):
     """Importa XMLs de NFS-e enviados manualmente (arquivos .xml ou .zip)."""
-    e = _empresa(db, eid)
+    e = _empresa(db, eid) if eid else None  # 0 = descobre a empresa pelo CNPJ da nota
     resumo = {"nova": 0, "repetida": 0, "cancelada": 0, "ignorado": 0}
+
+    def grava(xml: str) -> str:
+        if e is not None:
+            return gravar_xml(db, e, xml)
+        res = "ignorado"
+        for emp in db.scalars(select(Empresa)):
+            r = gravar_xml(db, emp, xml)
+            if r != "ignorado":
+                res = r
+        return res
+
     for arq in arquivos:
         conteudo = await arq.read()
         if (arq.filename or "").lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
                 for nome in z.namelist():
                     if nome.lower().endswith(".xml") and z.getinfo(nome).file_size < 5_000_000:
-                        resumo[gravar_xml(db, e, z.read(nome).decode("utf-8", "ignore"))] += 1
+                        resumo[grava(z.read(nome).decode("utf-8", "ignore"))] += 1
         else:
-            resumo[gravar_xml(db, e, conteudo.decode("utf-8", "ignore"))] += 1
+            resumo[grava(conteudo.decode("utf-8", "ignore"))] += 1
     db.commit()
     return resumo
 
@@ -132,7 +143,9 @@ def _publica(n: NotaFiscal):
 
 @router.get("/empresas/{eid}/notas")
 def listar(eid: int, competencia: str | None = None, tipo: str | None = None, db: Session = Depends(get_db)):
-    q = select(NotaFiscal).where(NotaFiscal.empresa_id == eid)
+    q = select(NotaFiscal)
+    if eid:  # 0 = todas as empresas
+        q = q.where(NotaFiscal.empresa_id == eid)
     if competencia:
         ano, mes = map(int, competencia.split("-"))
         q = q.where(extract("year", NotaFiscal.competencia) == ano, extract("month", NotaFiscal.competencia) == mes)
@@ -141,7 +154,8 @@ def listar(eid: int, competencia: str | None = None, tipo: str | None = None, db
     notas = list(db.scalars(q.order_by(NotaFiscal.data_emissao.desc())))
     validas = [n for n in notas if not n.cancelada]
     return {
-        "notas": [_publica(n) for n in notas],
+        "notas": [_publica(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
+                                 if not eid else {}) for n in notas],
         "totais": {
             "quantidade": len(notas),
             "canceladas": len(notas) - len(validas),
@@ -154,7 +168,10 @@ def listar(eid: int, competencia: str | None = None, tipo: str | None = None, db
 @router.get("/empresas/{eid}/competencias")
 def competencias(eid: int, db: Session = Depends(get_db)):
     """Meses que têm notas, para preencher os filtros."""
-    linhas = db.execute(select(NotaFiscal.competencia).where(NotaFiscal.empresa_id == eid).distinct())
+    q = select(NotaFiscal.competencia)
+    if eid:  # 0 = todas as empresas
+        q = q.where(NotaFiscal.empresa_id == eid)
+    linhas = db.execute(q.distinct())
     meses = sorted({c.strftime("%Y-%m") for (c,) in linhas if c}, reverse=True)
     return meses
 

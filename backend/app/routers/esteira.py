@@ -53,7 +53,8 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
             etapa = "transmitido"
         elif a:
             etapa = "apurado"
-        elif notas.get(e.id):
+        elif notas.get(e.id) or (e.ultima_importacao and utc(e.ultima_importacao).date() >= comp):
+            # Já buscou no portal depois do início da competência: mesmo sem nota, está importado
             etapa = "importado"
         else:
             etapa = "aguardando"
@@ -71,6 +72,7 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
             "receita": str(a.receita_mes) if a else None,
             "valor_das": str(a.valor_das) if a else None,
             "ultima_importacao": e.ultima_importacao,
+            "sem_notas": etapa == "importado" and not notas.get(e.id),
             "alertas": alertas,
         })
     venc = vencimento_das(comp)
@@ -81,3 +83,27 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
         "etapas": [{"id": i, "titulo": t} for i, t in ETAPAS],
         "cartoes": cartoes,
     }
+
+
+@router.get("/apuracoes")
+def apuracoes(competencia: str, db: Session = Depends(get_db)):
+    """Prévia da apuração de todas as empresas ativas numa competência."""
+    from .apuracao import dados_apuracao
+    try:
+        comp = date.fromisoformat(competencia + "-01")
+    except ValueError:
+        raise HTTPException(400, "Competência deve estar no formato AAAA-MM")
+    salvas = {a.empresa_id: a for a in db.scalars(select(Apuracao).where(Apuracao.competencia == comp))}
+    linhas = []
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
+        a = salvas.get(e.id)
+        try:
+            res, qtd, _ = dados_apuracao(db, e, comp)
+            calc = {"receita_mes": str(res.receita_mes), "rbt12": str(res.rbt12), "valor_das": str(res.valor_das),
+                    "quantidade_notas": qtd, "erro": None}
+        except Exception as ex:  # noqa: BLE001 - uma empresa com problema não derruba a lista
+            calc = {"receita_mes": None, "rbt12": None, "valor_das": None, "quantidade_notas": 0, "erro": str(ex)}
+        linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+                       **calc, "situacao": a.situacao if a else None,
+                       "das_gerado": bool(a and a.das_gerado_em)})
+    return linhas

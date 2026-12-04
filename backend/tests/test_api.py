@@ -71,3 +71,30 @@ def test_esteira(client):
     client.post(f"/api/empresas/{eid}/apuracoes/2026-11")
     r = client.get("/api/esteira", params={"competencia": "2026-11"}).json()
     assert r["cartoes"][0]["etapa"] == "apurado"
+
+
+def test_todas_as_empresas_e_sem_nf(client):
+    from datetime import datetime, timezone
+
+    from app import db as dbm
+    from app.models import Empresa
+    login(client)
+    a = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "Prestadora"}).json()["id"]
+    b = client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "Tomadora"}).json()["id"]
+    # importação geral: a nota vai para as duas (emitida na A, recebida na B)
+    r = client.post("/api/empresas/0/importar-xml", files=[("arquivos", ("n.xml", nfse().encode(), "text/xml"))])
+    assert r.json()["nova"] == 1
+    todas = client.get("/api/empresas/0/notas", params={"competencia": "2026-10"}).json()
+    assert {n["empresa_nome"] for n in todas["notas"]} == {"Prestadora", "Tomadora"}
+    assert client.get("/api/empresas/0/competencias").json() == ["2026-10"]
+    ap = client.get("/api/esteira/apuracoes", params={"competencia": "2026-10"}).json()
+    assert {x["empresa_id"]: x["quantidade_notas"] for x in ap} == {a: 1, b: 0}
+
+    # B consultou o portal em novembro e não teve nota: card "Sem NF" em Notas importadas
+    dbm.get_engine()
+    with dbm._Session() as s:
+        s.get(Empresa, b).ultima_importacao = datetime(2026, 11, 3, 15, 0, tzinfo=timezone.utc)
+        s.commit()
+    cart = {c["empresa_id"]: c for c in client.get("/api/esteira", params={"competencia": "2026-11"}).json()["cartoes"]}
+    assert cart[b]["etapa"] == "importado" and cart[b]["sem_notas"] is True
+    assert cart[a]["etapa"] == "aguardando"

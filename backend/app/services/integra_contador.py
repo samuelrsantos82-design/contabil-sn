@@ -18,6 +18,7 @@ Sistema PGDASD (Simples Nacional):
 """
 import base64
 import json
+import re
 import ssl
 import time
 from dataclasses import dataclass
@@ -40,6 +41,21 @@ ACAO_POR_SERVICO = {
 }
 
 
+def limpa_credencial(v: str | None) -> str:
+    """Remove espaços, quebras de linha, caracteres invisíveis e aspas que
+    costumam vir junto quando a chave é copiada da Área do Cliente SERPRO."""
+    v = re.sub(r"^\s*basic\s+", "", v or "", flags=re.I)
+    v = re.sub(r"[\s\u200b\u200c\u200d\ufeff\u00a0]", "", v)
+    return v.strip("'\"")
+
+
+MSG_401 = ("O SERPRO recusou a Consumer Key / Consumer Secret (erro 401). Confira em Configurações > "
+           "Integra Contador: (1) copie as duas chaves de novo na Área do Cliente SERPRO "
+           "(cliente.serpro.gov.br), no contrato do Integra Contador de PRODUÇÃO; (2) não inverta a Key "
+           "com o Secret; (3) se você gerou chaves novas, as antigas deixam de valer; (4) o contrato precisa "
+           "estar ativo e o certificado selecionado deve ser o e-CNPJ do mesmo CNPJ do contrato.")
+
+
 class ErroIntegra(RuntimeError):
     def __init__(self, msg: str, resposta=None):
         super().__init__(msg)
@@ -57,8 +73,8 @@ class ClienteIntegra:
     def __init__(self, cnpj_contratante: str, consumer_key: str = "", consumer_secret: str = "",
                  ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 90):
         self.cnpj = cnpj_contratante
-        self.key = consumer_key
-        self.secret = consumer_secret
+        self.key = limpa_credencial(consumer_key)
+        self.secret = limpa_credencial(consumer_secret)
         self.ssl_ctx = ssl_ctx
         self.modo_teste = modo_teste
         self.timeout = timeout
@@ -78,6 +94,8 @@ class ClienteIntegra:
                 "role-type": "TERCEIROS",
                 "Content-Type": "application/x-www-form-urlencoded",
             })
+        if r.status_code == 401:
+            raise ErroIntegra(f"{MSG_401} Detalhe técnico: {r.text[:200]}")
         if r.status_code != 200:
             raise ErroIntegra(f"Falha na autenticação SERPRO ({r.status_code}): {r.text[:300]}")
         js = r.json()

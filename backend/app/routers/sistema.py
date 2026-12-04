@@ -75,12 +75,28 @@ def salvar_integra(dados: DadosIntegra, db: Session = Depends(get_db)):
     cfg.certificado_id = dados.certificado_id
     cfg.modo_teste = dados.modo_teste
     # Os segredos só são trocados quando informados (a tela nunca os exibe de volta)
-    if dados.consumer_key:
-        cfg.consumer_key_cripto = cifra(dados.consumer_key.strip())
-    if dados.consumer_secret:
-        cfg.consumer_secret_cripto = cifra(dados.consumer_secret.strip())
+    from ..services.integra_contador import limpa_credencial
+    if limpa_credencial(dados.consumer_key):
+        cfg.consumer_key_cripto = cifra(limpa_credencial(dados.consumer_key))
+    if limpa_credencial(dados.consumer_secret):
+        cfg.consumer_secret_cripto = cifra(limpa_credencial(dados.consumer_secret))
     db.commit()
     return ver_integra(db)
+
+
+@router.post("/integra-contador/testar", dependencies=[Depends(somente_admin)])
+def testar_integra(db: Session = Depends(get_db)):
+    """Testa só a autenticação no SERPRO (não tem custo de consulta)."""
+    from .apuracao import cliente_integra
+    from ..services.integra_contador import ErroIntegra
+    cli = cliente_integra(db)
+    try:
+        cli.autenticar()
+    except ErroIntegra as ex:
+        raise HTTPException(400, str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(502, f"Não foi possível conectar ao SERPRO: {ex}")
+    return {"ok": True, "modo_teste": cli.modo_teste}
 
 
 # ---- Analista (IA) - Google Gemini ----

@@ -69,6 +69,7 @@ export default function Layout() {
           <span className="text-xs text-slate-500">Empresa</span>
           <select className="input max-w-md" value={empresaId ?? ""} onChange={(e) => setEmpresaId(Number(e.target.value))}>
             {empresas.length === 0 && <option value="">Nenhuma empresa cadastrada</option>}
+            {empresas.length > 0 && <option value={0}>Todas as empresas ({empresas.length})</option>}
             {empresas.map((e) => <option key={e.id} value={e.id}>{e.codigo ? `${e.codigo} · ` : ""}{e.razao_social} — {fmtCnpj(e.cnpj)}</option>)}
           </select>
         </div>

@@ -47,6 +47,7 @@ export type Nota = {
   competencia?: string; prestador_doc?: string; prestador_nome?: string; tomador_doc?: string; tomador_nome?: string;
   codigo_servico?: string; descricao_servico?: string; valor_servico: string; valor_iss: string; iss_retido: boolean;
   valor_liquido: string; cancelada: boolean; anexo?: string | null;
+  empresa_id?: number; empresa_nome?: string;
 };
 
 export const brl = (v: string | number | undefined | null) =>

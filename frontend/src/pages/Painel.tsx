@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, CalendarClock, CheckCircle2, FileText, Search, Wallet } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, Clock, FileText, FileX, Search, Wallet } from "lucide-react";
 import { api, brl, compAtual, fmtCnpj, fmtComp } from "../api";
 import { useApp } from "../contexto";
 import { Cabecalho } from "../components/ui";
 
 type Cartao = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; etapa: string; notas: number;
-  receita: string | null; valor_das: string | null; ultima_importacao: string | null; alertas: string[];
+  receita: string | null; valor_das: string | null; ultima_importacao: string | null; sem_notas?: boolean; alertas: string[];
 };
 type Esteira = { competencia: string; vencimento: string; dias_para_vencer: number; etapas: { id: string; titulo: string }[]; cartoes: Cartao[] };
 
@@ -101,9 +101,16 @@ export default function Painel() {
                         <p className="truncate text-sm font-medium text-slate-800" title={c.razao_social}>{c.razao_social}</p>
                         <p className="font-mono text-[11px] text-slate-400">{c.codigo ? `${c.codigo} · ` : ""}{fmtCnpj(c.cnpj)}</p>
                         <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
-                          <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" />{c.notas} nota(s)</span>
+                          {c.sem_notas
+                            ? <span className="flex items-center gap-1 font-medium text-slate-600"><FileX className="h-3.5 w-3.5" />Sem NF no período</span>
+                            : <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" />{c.notas} nota(s)</span>}
                           {c.valor_das && <span className="font-semibold text-slate-700">{brl(c.valor_das)}</span>}
                         </div>
+                        {c.ultima_importacao && (c.sem_notas || c.etapa === "importado" || c.etapa === "aguardando") && (
+                          <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-400" title="Última busca no Portal Nacional">
+                            <Clock className="h-3 w-3" />Consultado em {fmtDataHora(c.ultima_importacao)}
+                          </p>
+                        )}
                         {c.alertas.map((a) => <p key={a} className="mt-2 rounded bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">{a}</p>)}
                       </button>
                     ))}
@@ -127,4 +134,10 @@ function Indicador({ icone, rotulo, valor, children }: { icone: React.ReactNode;
       {children}
     </div>
   );
+}
+
+function fmtDataHora(iso: string) {
+  // O banco guarda em UTC; sem fuso na string, tratamos como UTC
+  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+  return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }

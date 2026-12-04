@@ -86,3 +86,11 @@ def test_contexto_tls12_e_post_handshake():
     ctx = contexto_ssl(gera_pfx(), "1234", tls12=True)
     assert ctx.post_handshake_auth is True
     assert ctx.maximum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_limpa_credencial_serpro():
+    from app.services.integra_contador import limpa_credencial as l
+    assert l(' "abc DEF​"\n') == "abcDEF"
+    assert l("Basic xyz") == "xyz"
+    assert l("basicoKey") == "basicoKey"
+    assert l(None) == ""

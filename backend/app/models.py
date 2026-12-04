@@ -130,6 +130,7 @@ class NotaFiscal(Base):
     anexo: Mapped[str | None] = mapped_column(String(3))  # sobrescreve o anexo padrão
     xml: Mapped[str] = mapped_column(Text)
     importado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    empresa: Mapped["Empresa"] = relationship()
 
 
 class ReceitaHistorica(Base):
