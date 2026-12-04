@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Apuracao, Empresa, NotaFiscal, utc
+from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import usuario_atual
 
 router = APIRouter(prefix="/api/esteira", tags=["esteira"], dependencies=[Depends(usuario_atual)])
@@ -43,6 +43,8 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
 
     cartoes = []
     agora = datetime.now(timezone.utc)
+    cfg = db.scalar(select(ConfigIntegra))
+    cert_escritorio = cfg.certificado if cfg else None
     for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
         a = apuracoes.get(e.id)
         if a and a.das_gerado_em:
@@ -56,12 +58,15 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
         else:
             etapa = "aguardando"
         alertas = []
-        if not e.certificado:
+        cert = e.certificado or cert_escritorio
+        if not cert:
             alertas.append("Sem certificado")
-        elif utc(e.certificado.validade) < agora:
+        elif utc(cert.validade) < agora:
             alertas.append("Certificado vencido")
+        if not e.cnaes:
+            alertas.append("Sem CNAE")
         cartoes.append({
-            "empresa_id": e.id, "razao_social": e.razao_social, "cnpj": e.cnpj, "etapa": etapa,
+            "empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj, "etapa": etapa,
             "notas": notas.get(e.id, 0),
             "receita": str(a.receita_mes) if a else None,
             "valor_das": str(a.valor_das) if a else None,

@@ -46,6 +46,7 @@ class Certificado(Base):
 class Empresa(Base):
     __tablename__ = "empresas"
     id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str | None] = mapped_column(String(20), index=True)
     cnpj: Mapped[str] = mapped_column(String(14), unique=True, index=True)
     razao_social: Mapped[str] = mapped_column(String(200))
     nome_fantasia: Mapped[str | None] = mapped_column(String(200))
@@ -56,6 +57,9 @@ class Empresa(Base):
     anexo_padrao: Mapped[str] = mapped_column(String(3), default="III")
     # Sujeita ao Fator R (atividades do Anexo V que podem ir ao III)
     fator_r: Mapped[bool] = mapped_column(Boolean, default=False)
+    # True quando o usuário escolheu o anexo à mão; senão segue a classificação do CNAE principal
+    anexo_manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    dados_cnpj_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     certificado_id: Mapped[int | None] = mapped_column(ForeignKey("certificados.id", ondelete="SET NULL"))
     ultimo_nsu: Mapped[int] = mapped_column(Integer, default=0)
     ultima_importacao: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -63,6 +67,40 @@ class Empresa(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
     certificado: Mapped[Certificado | None] = relationship()
+    cnaes: Mapped[list["EmpresaCnae"]] = relationship(
+        cascade="all, delete-orphan", order_by="(EmpresaCnae.principal.desc(), EmpresaCnae.codigo)")
+
+
+class Cnae(Base):
+    """Subclasse CNAE 2.3 (IBGE) com a classificação para o Simples Nacional."""
+    __tablename__ = "cnaes"
+    codigo: Mapped[str] = mapped_column(String(7), primary_key=True)  # 7 dígitos, ex. 6201501
+    descricao: Mapped[str] = mapped_column(String(400))
+    secao: Mapped[str | None] = mapped_column(String(200))
+    # permitido | vedado | ambiguo (abrange atividade permitida e vedada) | None = não classificado
+    situacao: Mapped[str | None] = mapped_column(String(10))
+    anexo: Mapped[str | None] = mapped_column(String(3))
+    fator_r: Mapped[bool] = mapped_column(Boolean, default=False)
+    observacao: Mapped[str | None] = mapped_column(Text)
+    origem: Mapped[str | None] = mapped_column(String(10))  # analista | manual
+    atualizado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EmpresaCnae(Base):
+    __tablename__ = "empresa_cnaes"
+    __table_args__ = (UniqueConstraint("empresa_id", "codigo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    codigo: Mapped[str] = mapped_column(String(7))
+    descricao: Mapped[str | None] = mapped_column(String(400))
+    principal: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Configuracao(Base):
+    """Configurações gerais (chave/valor). Valores sensíveis ficam criptografados."""
+    __tablename__ = "configuracoes"
+    chave: Mapped[str] = mapped_column(String(60), primary_key=True)
+    valor: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class NotaFiscal(Base):

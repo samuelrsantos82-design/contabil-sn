@@ -19,7 +19,7 @@ def test_fluxo_completo(client):
     cert_id = r.json()["id"]
 
     r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
-                                           "certificado_id": cert_id, "data_abertura": "2020-01-01"})
+                                           "data_abertura": "2020-01-01"})
     assert r.status_code == 200, r.text
     eid = r.json()["id"]
     assert client.post("/api/empresas", json={"cnpj": "11222333000180", "razao_social": "X"}).status_code == 422
@@ -58,13 +58,15 @@ def test_fluxo_completo(client):
 def test_esteira(client):
     login(client)
     cert = client.post("/api/certificados", files={"arquivo": ("c.pfx", gera_pfx(), "application/x-pkcs12")}, data={"senha": "1234"}).json()
-    eid = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A", "certificado_id": cert["id"]}).json()["id"]
+    client.put("/api/sistema/integra-contador", json={"cnpj_contratante": "11222333000181", "certificado_id": cert["id"]})
+    eid = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A",
+                                             "cnaes": [{"codigo": "6201501", "descricao": "Software", "principal": True}]}).json()["id"]
     client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "B"})
     client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-11").encode(), "text/xml"))])
     r = client.get("/api/esteira", params={"competencia": "2026-11"}).json()
     etapas = {c["razao_social"]: c["etapa"] for c in r["cartoes"]}
     assert etapas == {"A": "importado", "B": "aguardando"}
-    assert r["cartoes"][0]["alertas"] == [] and r["cartoes"][1]["alertas"] == ["Sem certificado"]
+    assert r["cartoes"][0]["alertas"] == [] and r["cartoes"][1]["alertas"] == ["Sem CNAE"]
     assert r["vencimento"] == "2026-12-20"
     client.post(f"/api/empresas/{eid}/apuracoes/2026-11")
     r = client.get("/api/esteira", params={"competencia": "2026-11"}).json()

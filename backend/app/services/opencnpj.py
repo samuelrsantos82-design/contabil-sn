@@ -1,0 +1,130 @@
+"""Consulta de CNPJ na API pública do OpenCNPJ (dados abertos da Receita Federal).
+
+Site: https://opencnpj.org   Endpoint: GET https://api.opencnpj.org/{cnpj}?datasets=receita
+A resposta é lida de forma tolerante, porque os campos podem variar entre versões.
+"""
+import re
+import time
+from dataclasses import dataclass, field
+from datetime import date
+
+import httpx
+
+URL = "https://api.opencnpj.org/{cnpj}"
+
+
+class ErroConsulta(RuntimeError):
+    pass
+
+
+@dataclass
+class DadosCnpj:
+    cnpj: str
+    razao_social: str
+    nome_fantasia: str | None = None
+    data_inicio: date | None = None
+    municipio: str | None = None
+    uf: str | None = None
+    situacao: str | None = None
+    opcao_simples: str | None = None
+    # (codigo 7 dígitos, descricao, principal)
+    cnaes: list[tuple[str, str | None, bool]] = field(default_factory=list)
+
+
+def so_digitos(v) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def _data(v) -> date | None:
+    if not v:
+        return None
+    v = str(v)
+    for fmt in (lambda x: date.fromisoformat(x[:10]),
+                lambda x: date(int(x[:4]), int(x[4:6]), int(x[6:8])),
+                lambda x: date(int(x[6:10]), int(x[3:5]), int(x[:2]))):
+        try:
+            return fmt(v)
+        except (ValueError, IndexError):
+            continue
+    return None
+
+
+def _texto(v) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, dict):
+        v = v.get("descricao") or v.get("nome") or v.get("codigo")
+    v = str(v).strip()
+    return v or None
+
+
+def _cnae(item) -> tuple[str, str | None] | None:
+    if item is None:
+        return None
+    if isinstance(item, dict):
+        cod = so_digitos(item.get("codigo") or item.get("code") or item.get("id"))
+        desc = item.get("descricao") or item.get("text") or item.get("description")
+    else:
+        cod, desc = so_digitos(item), None
+    if len(cod) != 7:
+        return None
+    return cod, (str(desc).strip() if desc else None)
+
+
+def interpretar(js: dict, cnpj: str) -> DadosCnpj:
+    if isinstance(js.get("receita"), dict):  # alguns formatos agrupam por dataset
+        js = {**js, **js["receita"]}
+    cnaes: dict[str, tuple[str | None, bool]] = {}
+    for item in js.get("cnaes") or []:
+        c = _cnae(item)
+        if c:
+            principal = bool(isinstance(item, dict) and (item.get("is_principal") or item.get("principal")))
+            cnaes[c[0]] = (c[1], principal)
+    p = _cnae(js.get("cnae_principal") or js.get("cnae_fiscal"))
+    if p:
+        desc = p[1] or js.get("cnae_principal_descricao") or js.get("cnae_fiscal_descricao") or (cnaes.get(p[0], (None,))[0])
+        cnaes[p[0]] = (desc, True)
+    for item in js.get("cnaes_secundarios") or []:
+        c = _cnae(item)
+        if c and c[0] not in cnaes:
+            cnaes[c[0]] = (c[1], False)
+    razao = _texto(js.get("razao_social") or js.get("nome"))
+    if not razao:
+        raise ErroConsulta("Resposta sem razão social")
+    return DadosCnpj(
+        cnpj=cnpj,
+        razao_social=razao,
+        nome_fantasia=_texto(js.get("nome_fantasia")),
+        data_inicio=_data(js.get("data_inicio_atividade") or js.get("abertura")),
+        municipio=_texto(js.get("municipio") or js.get("cidade")),
+        uf=_texto(js.get("uf")),
+        situacao=_texto(js.get("situacao_cadastral")),
+        opcao_simples=_texto(js.get("opcao_simples")),
+        cnaes=[(c, d, pr) for c, (d, pr) in cnaes.items()],
+    )
+
+
+def consultar(cnpj: str, cliente: httpx.Client | None = None, tentativas: int = 3) -> DadosCnpj:
+    cnpj = so_digitos(cnpj)
+    http = cliente or httpx.Client(timeout=20, headers={"Accept": "application/json"})
+    try:
+        for i in range(tentativas):
+            try:
+                r = http.get(URL.format(cnpj=cnpj), params={"datasets": "receita"})
+            except httpx.HTTPError as e:
+                if i == tentativas - 1:
+                    raise ErroConsulta(f"Sem conexão com o OpenCNPJ: {e}")
+                time.sleep(1 + i)
+                continue
+            if r.status_code == 429 or r.status_code >= 500:
+                time.sleep(float(r.headers.get("retry-after", 2 + i * 2)))
+                continue
+            if r.status_code == 404:
+                raise ErroConsulta("CNPJ não encontrado na base da Receita")
+            if r.status_code >= 400:
+                raise ErroConsulta(f"OpenCNPJ respondeu {r.status_code}")
+            return interpretar(r.json(), cnpj)
+        raise ErroConsulta("OpenCNPJ ocupado (limite de consultas). Tente novamente em instantes.")
+    finally:
+        if cliente is None:
+            http.close()

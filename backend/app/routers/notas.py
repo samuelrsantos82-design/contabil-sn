@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import Empresa, NotaFiscal, utc
+from ..models import ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
 from ..services.certificados import contexto_ssl
 from ..services.nfse_adn import ClienteADN
@@ -58,11 +58,15 @@ def gravar_xml(db: Session, e: Empresa, xml: str, nsu: int | None = None) -> str
 def importar_portal(eid: int, db: Session = Depends(get_db)):
     """Busca no Portal Nacional (ADN) todos os documentos novos desde o último NSU."""
     e = _empresa(db, eid)
-    if not e.certificado:
-        raise HTTPException(400, "Vincule um certificado digital A1 a esta empresa antes de importar")
+    # Usa o certificado da própria empresa, se houver; senão o do escritório (procuração)
     cert = e.certificado
+    if cert is None:
+        cfg = db.scalar(select(ConfigIntegra))
+        cert = cfg.certificado if cfg else None
+    if cert is None:
+        raise HTTPException(400, "Cadastre o certificado do escritório em Configurações > Escritório")
     if utc(cert.validade) < datetime.now(timezone.utc):
-        raise HTTPException(400, "O certificado desta empresa está vencido")
+        raise HTTPException(400, f"O certificado {cert.descricao} está vencido")
     ctx = contexto_ssl(decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode())
     cli = ClienteADN(ctx, get_settings().ambiente)
     try:

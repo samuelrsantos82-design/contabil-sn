@@ -1,19 +1,25 @@
 import re
+import time
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Empresa, NotaFiscal, ReceitaHistorica, utc
+from ..models import Cnae, Empresa, NotaFiscal, ReceitaHistorica, utc
 from ..security import usuario_atual
+from ..services import opencnpj, planilhas
+from ..services.classificacao import aplicar_em_empresa, preencher_empresa
+from ..services.ibge_cnae import formatar
 
 router = APIRouter(prefix="/api/empresas", tags=["empresas"], dependencies=[Depends(usuario_atual)])
 
 ANEXOS = {"I", "II", "III", "IV", "V"}
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def cnpj_valido(cnpj: str) -> bool:
@@ -28,7 +34,15 @@ def cnpj_valido(cnpj: str) -> bool:
     return cnpj[12:] == d1 + d2
 
 
+def _cnpj(v: str) -> str:
+    v = re.sub(r"\D", "", v or "").zfill(14) if v else ""
+    if not cnpj_valido(v):
+        raise ValueError("CNPJ inválido")
+    return v
+
+
 class DadosEmpresa(BaseModel):
+    codigo: str | None = None
     cnpj: str
     razao_social: str
     nome_fantasia: str | None = None
@@ -37,16 +51,15 @@ class DadosEmpresa(BaseModel):
     data_abertura: date | None = None
     anexo_padrao: str = "III"
     fator_r: bool = False
-    certificado_id: int | None = None
+    anexo_manual: bool = False
     ativa: bool = True
+    # CNAEs vindos da consulta do CNPJ: [{codigo, descricao, principal}]
+    cnaes: list[dict] | None = None
 
     @field_validator("cnpj")
     @classmethod
-    def _cnpj(cls, v):
-        v = re.sub(r"\D", "", v)
-        if not cnpj_valido(v):
-            raise ValueError("CNPJ inválido")
-        return v
+    def _v_cnpj(cls, v):
+        return _cnpj(v)
 
     @field_validator("anexo_padrao")
     @classmethod
@@ -56,15 +69,47 @@ class DadosEmpresa(BaseModel):
         return v
 
 
+def _classif(db: Session, codigo: str):
+    cl = db.get(Cnae, codigo)
+    if not cl:
+        return {"situacao": None, "anexo": None, "fator_r": False}
+    return {"situacao": cl.situacao, "anexo": cl.anexo, "fator_r": cl.fator_r}
+
+
 def publico(e: Empresa, db: Session | None = None):
-    d = {c: getattr(e, c) for c in ("id", "cnpj", "razao_social", "nome_fantasia", "municipio", "uf",
-                                    "data_abertura", "anexo_padrao", "fator_r", "certificado_id",
-                                    "ultimo_nsu", "ultima_importacao", "ativa")}
+    d = {c: getattr(e, c) for c in ("id", "codigo", "cnpj", "razao_social", "nome_fantasia", "municipio", "uf",
+                                    "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "certificado_id",
+                                    "ultimo_nsu", "ativa")}
+    d["ultima_importacao"] = utc(e.ultima_importacao)
+    d["dados_cnpj_em"] = utc(e.dados_cnpj_em)
     if e.certificado:
         d["certificado"] = {"titular": e.certificado.titular, "validade": utc(e.certificado.validade).isoformat()}
     if db is not None:
         d["total_notas"] = db.scalar(select(func.count(NotaFiscal.id)).where(NotaFiscal.empresa_id == e.id))
+        d["cnaes"] = [{"codigo": c.codigo, "formatado": formatar(c.codigo), "descricao": c.descricao,
+                       "principal": c.principal, **_classif(db, c.codigo)} for c in e.cnaes]
     return d
+
+
+def _empresa(db: Session, eid: int) -> Empresa:
+    e = db.get(Empresa, eid)
+    if not e:
+        raise HTTPException(404, "Empresa não encontrada")
+    return e
+
+
+def _aplicar_dados(db: Session, e: Empresa, dados: DadosEmpresa):
+    campos = dados.model_dump(exclude={"cnaes"})
+    for k, v in campos.items():
+        setattr(e, k, v)
+    if dados.cnaes is not None:
+        d = opencnpj.DadosCnpj(cnpj=e.cnpj, razao_social=e.razao_social, nome_fantasia=e.nome_fantasia,
+                               data_inicio=e.data_abertura, municipio=e.municipio, uf=e.uf,
+                               cnaes=[(re.sub(r"\D", "", c["codigo"]), c.get("descricao"), bool(c.get("principal")))
+                                      for c in dados.cnaes if len(re.sub(r"\D", "", c.get("codigo", ""))) == 7])
+        preencher_empresa(db, e, d)
+    else:
+        aplicar_em_empresa(db, e)
 
 
 @router.get("")
@@ -72,41 +117,128 @@ def listar(db: Session = Depends(get_db)):
     return [publico(e, db) for e in db.scalars(select(Empresa).order_by(Empresa.razao_social))]
 
 
+@router.get("/consulta-cnpj/{cnpj}")
+def consultar_cnpj(cnpj: str, db: Session = Depends(get_db)):
+    """Consulta o CNPJ no OpenCNPJ e devolve os dados para preencher o formulário (não grava)."""
+    try:
+        d = opencnpj.consultar(_cnpj(cnpj))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    except opencnpj.ErroConsulta as ex:
+        raise HTTPException(502, str(ex))
+    return {
+        "cnpj": d.cnpj, "razao_social": d.razao_social, "nome_fantasia": d.nome_fantasia,
+        "data_abertura": d.data_inicio, "municipio": d.municipio, "uf": d.uf, "situacao": d.situacao,
+        "opcao_simples": d.opcao_simples,
+        "cnaes": [{"codigo": c, "formatado": formatar(c), "descricao": desc or (db.get(Cnae, c).descricao if db.get(Cnae, c) else None),
+                   "principal": p, **_classif(db, c)} for c, desc, p in d.cnaes],
+    }
+
+
 @router.post("")
 def criar(dados: DadosEmpresa, db: Session = Depends(get_db)):
     if db.scalar(select(Empresa).where(Empresa.cnpj == dados.cnpj)):
         raise HTTPException(400, "Empresa já cadastrada")
-    e = Empresa(**dados.model_dump())
+    e = Empresa(cnpj=dados.cnpj, razao_social=dados.razao_social)
     db.add(e)
+    _aplicar_dados(db, e, dados)
     db.commit()
     return publico(e, db)
 
 
+# ---- Excel ----
+@router.get("/excel/modelo")
+def baixar_modelo():
+    return Response(planilhas.modelo(), media_type=XLSX,
+                    headers={"Content-Disposition": 'attachment; filename="modelo_importacao_empresas.xlsx"'})
+
+
+@router.get("/excel/exportar")
+def exportar_excel(db: Session = Depends(get_db)):
+    empresas = list(db.scalars(select(Empresa).order_by(Empresa.codigo, Empresa.razao_social)))
+    cods = {c.codigo for e in empresas for c in e.cnaes}
+    cl = {c.codigo: c for c in db.scalars(select(Cnae).where(Cnae.codigo.in_(cods)))} if cods else {}
+    return Response(planilhas.exportar(empresas, cl), media_type=XLSX,
+                    headers={"Content-Disposition": 'attachment; filename="empresas.xlsx"'})
+
+
+@router.post("/excel/importar")
+async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Cada linha precisa só de Código e CNPJ. Os demais dados vêm do OpenCNPJ."""
+    conteudo = await arquivo.read()
+    try:
+        linhas = planilhas.ler_importacao(conteudo)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    except Exception:  # noqa: BLE001 - arquivo corrompido ou não é xlsx
+        raise HTTPException(400, "Não consegui ler o arquivo. Envie uma planilha .xlsx.")
+    if len(linhas) > 2000:
+        raise HTTPException(400, "Envie no máximo 2.000 empresas por planilha")
+    resultado = []
+    with opencnpj.httpx.Client(timeout=20, headers={"Accept": "application/json"}) as http:
+        for lin in linhas:
+            item = {"linha": lin["linha"], "codigo": lin["codigo"], "cnpj": lin["cnpj"]}
+            if not cnpj_valido(lin["cnpj"]):
+                resultado.append({**item, "status": "erro", "mensagem": "CNPJ inválido"})
+                continue
+            e = db.scalar(select(Empresa).where(Empresa.cnpj == lin["cnpj"]))
+            nova = e is None
+            try:
+                d = opencnpj.consultar(lin["cnpj"], cliente=http)
+            except opencnpj.ErroConsulta as ex:
+                if nova:
+                    e = Empresa(cnpj=lin["cnpj"], razao_social="(dados pendentes de consulta)")
+                    db.add(e)
+                if lin["codigo"]:
+                    e.codigo = lin["codigo"]
+                db.commit()
+                resultado.append({**item, "status": "pendente", "mensagem": str(ex), "empresa_id": e.id})
+                continue
+            if nova:
+                e = Empresa(cnpj=lin["cnpj"], razao_social=d.razao_social)
+                db.add(e)
+            if lin["codigo"]:
+                e.codigo = lin["codigo"]
+            preencher_empresa(db, e, d)
+            db.commit()
+            resultado.append({**item, "status": "criada" if nova else "atualizada", "razao_social": e.razao_social,
+                              "empresa_id": e.id})
+            time.sleep(0.15)  # gentileza com a API pública
+    resumo = {s: sum(1 for r in resultado if r["status"] == s) for s in ("criada", "atualizada", "pendente", "erro")}
+    return {"resumo": resumo, "linhas": resultado}
+
+
 @router.get("/{eid}")
 def obter(eid: int, db: Session = Depends(get_db)):
-    e = db.get(Empresa, eid)
-    if not e:
-        raise HTTPException(404, "Empresa não encontrada")
-    return publico(e, db)
+    return publico(_empresa(db, eid), db)
 
 
 @router.put("/{eid}")
 def alterar(eid: int, dados: DadosEmpresa, db: Session = Depends(get_db)):
-    e = db.get(Empresa, eid)
-    if not e:
-        raise HTTPException(404, "Empresa não encontrada")
-    for k, v in dados.model_dump().items():
-        setattr(e, k, v)
+    e = _empresa(db, eid)
+    outra = db.scalar(select(Empresa).where(Empresa.cnpj == dados.cnpj, Empresa.id != eid))
+    if outra:
+        raise HTTPException(400, "Já existe outra empresa com este CNPJ")
+    _aplicar_dados(db, e, dados)
+    db.commit()
+    return publico(e, db)
+
+
+@router.post("/{eid}/atualizar-cnpj")
+def atualizar_pelo_cnpj(eid: int, db: Session = Depends(get_db)):
+    e = _empresa(db, eid)
+    try:
+        d = opencnpj.consultar(e.cnpj)
+    except opencnpj.ErroConsulta as ex:
+        raise HTTPException(502, str(ex))
+    preencher_empresa(db, e, d)
     db.commit()
     return publico(e, db)
 
 
 @router.delete("/{eid}")
 def remover(eid: int, db: Session = Depends(get_db)):
-    e = db.get(Empresa, eid)
-    if not e:
-        raise HTTPException(404, "Empresa não encontrada")
-    db.delete(e)
+    db.delete(_empresa(db, eid))
     db.commit()
     return {"ok": True}
 
@@ -127,8 +259,7 @@ def listar_historico(eid: int, db: Session = Depends(get_db)):
 
 @router.put("/{eid}/receitas-historicas")
 def salvar_historico(eid: int, itens: list[Receita], db: Session = Depends(get_db)):
-    if not db.get(Empresa, eid):
-        raise HTTPException(404, "Empresa não encontrada")
+    _empresa(db, eid)
     for it in itens:
         comp = date.fromisoformat(it.competencia + "-01")
         r = db.scalar(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid,

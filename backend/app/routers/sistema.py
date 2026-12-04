@@ -81,3 +81,27 @@ def salvar_integra(dados: DadosIntegra, db: Session = Depends(get_db)):
         cfg.consumer_secret_cripto = cifra(dados.consumer_secret.strip())
     db.commit()
     return ver_integra(db)
+
+
+# ---- Analista (IA) ----
+class DadosAnalista(BaseModel):
+    api_key: str | None = None
+    remover: bool = False
+
+
+@router.get("/analista", dependencies=[Depends(somente_admin)])
+def ver_analista(db: Session = Depends(get_db)):
+    from ..services import configuracoes
+    chave = configuracoes.ler(db, "anthropic_api_key")
+    return {"configurado": bool(chave), "final": chave[-4:] if chave else None}
+
+
+@router.put("/analista", dependencies=[Depends(somente_admin)])
+def salvar_analista(dados: DadosAnalista, db: Session = Depends(get_db)):
+    from ..services import configuracoes
+    if dados.remover:
+        configuracoes.gravar(db, "anthropic_api_key", None)
+    elif dados.api_key:
+        configuracoes.gravar(db, "anthropic_api_key", dados.api_key.strip())
+    db.commit()
+    return ver_analista(db)
