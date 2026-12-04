@@ -26,6 +26,19 @@ function IntegraContador() {
   const [cfg, setCfg] = useState<CfgIntegra>({ cnpj_contratante: "", certificado_id: null, modo_teste: true, credenciais_salvas: false });
   const [key, setKey] = useState("");
   const [secret, setSecret] = useState("");
+  const [testando, setTestando] = useState(false);
+
+  const testar = async () => {
+    setTestando(true);
+    try {
+      const r = await api.post<{ modo_teste: boolean }>("/api/sistema/integra-contador/testar");
+      avisar("ok", r.modo_teste ? "Modo demonstração: conexão OK (dados fictícios)." : "SERPRO aceitou as credenciais e o certificado. Tudo certo!");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setTestando(false);
+    }
+  };
 
   useEffect(() => {
     api.get<Certificado[]>("/api/certificados").then(setCerts);
@@ -61,7 +74,11 @@ function IntegraContador() {
           <input type="checkbox" className="mt-1" checked={cfg.modo_teste} onChange={(e) => setCfg({ ...cfg, modo_teste: e.target.checked })} />
           <span>Modo demonstração<span className="block text-xs text-slate-500">Usa o ambiente de testes do SERPRO, com dados fictícios e sem custo. Desmarque para usar de verdade.</span></span>
         </label>
-        <div className="flex justify-end"><Botao type="submit">Salvar</Botao></div>
+        <div className="flex justify-end gap-2">
+          <Botao type="button" variante="secundario" carregando={testando} onClick={testar} disabled={!cfg.credenciais_salvas && !cfg.modo_teste}
+            title="Testa só o login no SERPRO, sem custo de consulta. Salve antes de testar.">Testar credenciais</Botao>
+          <Botao type="submit">Salvar</Botao>
+        </div>
       </form>
     </Cartao>
   );
