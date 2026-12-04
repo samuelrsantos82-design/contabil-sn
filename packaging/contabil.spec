@@ -1,15 +1,18 @@
-# PyInstaller: gera dist/ContabilSN/ContabilSN.exe (rode a partir da pasta backend)
-# pyinstaller ../packaging/contabil.spec --noconfirm
+# PyInstaller: gera backend/dist/ContabilSN/ContabilSN.exe
+# Rode a partir da pasta backend: pyinstaller ../packaging/contabil.spec --noconfirm
 import os
-block_cipher = None
+
+BACKEND = os.path.abspath(os.path.join(SPECPATH, "..", "backend"))
+ICONE = os.path.join(SPECPATH, "icone.ico")
+
 a = Analysis(
-    ["iniciar.py"],
-    pathex=["."],
-    datas=[("app/static", "static")],
+    [os.path.join(BACKEND, "iniciar.py")],
+    pathex=[BACKEND],
+    datas=[(os.path.join(BACKEND, "app", "static"), "static")],
     hiddenimports=["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
                    "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on"],
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ContabilSN", console=False,
-          icon=os.path.join(SPECPATH, "icone.ico") if os.path.exists(os.path.join(SPECPATH, "icone.ico")) else None)
+          icon=ICONE if os.path.exists(ICONE) else None)
 coll = COLLECT(exe, a.binaries, a.datas, name="ContabilSN")

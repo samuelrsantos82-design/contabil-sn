@@ -10,3 +10,4 @@ dist/
 *.pfx
 *.p12
 .env
+.build-venv/
