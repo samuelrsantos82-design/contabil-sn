@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .db import init_db
-from .routers import apuracao, auth, certificados, cnae, empresas, esteira, notas, sistema
+from .routers import apuracao, auth, certificados, cnae, empresas, esteira, notas, sistema, esocial
 
 
 def pasta_static() -> Path:
@@ -28,7 +28,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Contábil SN", version=__version__, lifespan=lifespan)
 for r in (auth.router, auth.usuarios, certificados.router, empresas.router, notas.router,
-          apuracao.router, esteira.router, cnae.router, sistema.router):
+          apuracao.router, esteira.router, cnae.router, sistema.router, esocial.router):
     app.include_router(r)
 
 

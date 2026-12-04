@@ -139,3 +139,72 @@ def exportar_cnaes(cnaes) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ---------- Folha de salários (menu eSocial) ----------
+def modelo_folha(empresas, competencia: str) -> bytes:
+    """Planilha com Código e Valor da folha já listando as empresas (razão social só de referência)."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Folha"
+    _cabecalho(ws, ["Código", "Valor da folha", "Razão social (não precisa)"], {1: 12, 2: 18, 3: 50})
+    for e in empresas:
+        ws.append([e.codigo or "", None, e.razao_social])
+        ws.cell(row=ws.max_row, column=3).font = Font(color="94A3B8")
+    ws2 = wb.create_sheet("Instruções")
+    for linha in [
+        f"Folha de salários da competência {competencia[5:]}/{competencia[:4]} (a competência é escolhida na tela).",
+        "Só as colunas Código e Valor da folha são lidas. Use 0 quando não houve folha.",
+        "Valor da folha = salários + pró-labore + 13º + FGTS do mês (o que entra no Fator R).",
+        "Linhas com valor em branco são ignoradas.",
+    ]:
+        ws2.append([linha])
+    ws2.column_dimensions["A"].width = 100
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _valor_br(v):
+    from decimal import Decimal, InvalidOperation
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return Decimal(str(round(float(v), 2)))
+    s = re.sub(r"[^\d,.\-]", "", str(v))
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return Decimal(s).quantize(Decimal("0.01"))
+    except InvalidOperation:
+        raise ValueError(f"valor inválido: {v}")
+
+
+def ler_folha(conteudo: bytes) -> list[dict]:
+    """Devolve [{linha, codigo, valor}] da primeira aba com as colunas Código e Valor da folha."""
+    wb = load_workbook(io.BytesIO(conteudo), read_only=True, data_only=True)
+    for ws in wb.worksheets:
+        linhas = list(ws.iter_rows(values_only=True))
+        for i, cab in enumerate(linhas[:10]):
+            nomes = [_norm(c) for c in cab]
+            icod = next((j for j, n in enumerate(nomes) if n in ("codigo", "cod", "codigoempresa")), None)
+            ival = next((j for j, n in enumerate(nomes) if n.startswith("valordafolha") or n in ("folha", "valorfolha", "valor")), None)
+            if icod is None or ival is None:
+                continue
+            saida = []
+            for n, lin in enumerate(linhas[i + 1:], start=i + 2):
+                if not lin or max(icod, ival) >= len(lin):
+                    continue
+                cod, val = lin[icod], lin[ival]
+                if cod in (None, "") or val in (None, ""):
+                    continue
+                if isinstance(cod, float) and cod.is_integer():
+                    cod = int(cod)
+                try:
+                    valor = _valor_br(val)
+                except ValueError as ex:
+                    saida.append({"linha": n, "codigo": str(cod).strip(), "valor": None, "erro": str(ex)})
+                    continue
+                saida.append({"linha": n, "codigo": str(cod).strip(), "valor": valor, "erro": None})
+            return saida
+    raise ValueError("Não encontrei as colunas Código e Valor da folha. Use o modelo disponível no sistema.")

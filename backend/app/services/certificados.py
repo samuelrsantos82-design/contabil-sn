@@ -82,3 +82,10 @@ def contexto_ssl(pfx: bytes, senha: str, tls12: bool = False) -> ssl.SSLContext:
     finally:
         os.remove(caminho)
     return ctx
+
+
+def pem_chave_e_cert(pfx: bytes, senha: str) -> tuple[bytes, bytes]:
+    """Chave privada (sem senha, só em memória) e certificado em PEM, para assinar XML."""
+    from cryptography.hazmat.primitives.serialization import NoEncryption
+    chave, cert, _ = ler_pfx(pfx, senha)
+    return (chave.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()), cert.public_bytes(Encoding.PEM))

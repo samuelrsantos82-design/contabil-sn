@@ -14,6 +14,7 @@ import Certificados from "./pages/Certificados";
 import CnaePagina from "./pages/Cnae";
 import Usuarios from "./pages/Usuarios";
 import Configuracoes from "./pages/Configuracoes";
+import Esocial from "./pages/Esocial";
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -42,6 +43,7 @@ export default function App() {
                 <Route path="empresas" element={<Empresas />} />
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
+                <Route path="esocial" element={<Esocial />} />
                 <Route path="cnae" element={<CnaePagina />} />
                 <Route path="certificados" element={<Certificados />} />
                 {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}

@@ -145,6 +145,8 @@ class ReceitaHistorica(Base):
     # False = campo não informado (receita: usa as notas; folha: falta informar)
     tem_receita: Mapped[bool] = mapped_column(Boolean, default=True)
     tem_folha: Mapped[bool] = mapped_column(Boolean, default=True)
+    folha_origem: Mapped[str | None] = mapped_column(String(20))  # manual | esocial | planilha | serpro
+    folha_atualizada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Apuracao(Base):

@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { Building2, Calculator, FileText, KeyRound, LayoutDashboard, LogOut, Settings, Users, Download, Tags } from "lucide-react";
+import { Building2, Calculator, FileText, KeyRound, LayoutDashboard, LogOut, Settings, Users, Download, Tags, Briefcase } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, fmtCnpj } from "../api";
 import { useApp } from "../contexto";
@@ -21,6 +21,7 @@ export default function Layout() {
     { para: "/empresas", rotulo: "Empresas", icone: Building2 },
     { para: "/notas", rotulo: "Notas fiscais", icone: FileText },
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator },
+    { para: "/esocial", rotulo: "eSocial", icone: Briefcase },
     { para: "/cnae", rotulo: "CNAE", icone: Tags },
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound },
     ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users }] : []),

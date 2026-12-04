@@ -303,7 +303,7 @@ def listar_historico(eid: int, db: Session = Depends(get_db)):
     return linhas
 
 
-def gravar_historico(db: Session, eid: int, comp: date, campos: dict):
+def gravar_historico(db: Session, eid: int, comp: date, campos: dict, origem_folha: str = "manual"):
     """Grava só os campos informados (receita e/ou folha); None = limpa o campo."""
     r = db.scalar(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid,
                                                  ReceitaHistorica.competencia == comp))
@@ -314,8 +314,14 @@ def gravar_historico(db: Session, eid: int, comp: date, campos: dict):
         r.tem_receita = campos["receita"] is not None
         r.receita = campos["receita"] or Decimal(0)
     if "folha" in campos:
+        novo = campos["folha"] or Decimal(0)
+        if campos["folha"] is None or not r.tem_folha or r.folha != novo:
+            from ..models import utc as _u  # noqa: F401
+            from datetime import datetime, timezone
+            r.folha_origem = origem_folha if campos["folha"] is not None else None
+            r.folha_atualizada_em = datetime.now(timezone.utc)
         r.tem_folha = campos["folha"] is not None
-        r.folha = campos["folha"] or Decimal(0)
+        r.folha = novo
     if not r.tem_receita and not r.tem_folha:
         db.delete(r) if r.id else db.expunge(r)
 
