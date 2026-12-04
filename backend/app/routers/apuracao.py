@@ -38,19 +38,37 @@ def _meses_anteriores(comp: date, n=12):
         yield date(ano, mes, 1)
 
 
+def meses_rbt12(db: Session, e: Empresa, comp: date, notas=None, hist=None) -> list[dict]:
+    """Os 12 meses anteriores à competência (do mais antigo ao mais recente), com a
+    receita usada no RBT12, a folha e de onde veio o valor."""
+    if notas is None:
+        notas = list(db.scalars(select(NotaFiscal).where(
+            NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida", NotaFiscal.cancelada.is_(False))))
+    if hist is None:
+        hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica)
+                                                     .where(ReceitaHistorica.empresa_id == e.id))}
+    linhas = []
+    for m in reversed(list(_meses_anteriores(comp))):
+        do_mes = [n for n in notas if _soma_mes(n.competencia, m.year, m.month)]
+        soma_notas = sum((n.valor_servico for n in do_mes), D(0))
+        h = hist.get(m)
+        linhas.append({
+            "mes": m,
+            "receita": h.receita if h else soma_notas,  # valor informado prevalece
+            "folha": h.folha if h else D(0),
+            "origem": "informado" if h else ("notas" if do_mes else "sem dados"),
+            "notas": len(do_mes),
+        })
+    return linhas
+
+
 def dados_apuracao(db: Session, e: Empresa, comp: date):
     notas = list(db.scalars(select(NotaFiscal).where(
         NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida", NotaFiscal.cancelada.is_(False))))
     hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == e.id))}
-
-    def receita_do_mes(m: date) -> D:
-        if m in hist:  # valor informado manualmente prevalece
-            return hist[m].receita
-        return sum((n.valor_servico for n in notas if _soma_mes(n.competencia, m.year, m.month)), D(0))
-
-    anteriores = list(_meses_anteriores(comp))
-    rbt12 = sum((receita_do_mes(m) for m in anteriores), D(0))
-    folha12 = sum((hist[m].folha for m in anteriores if m in hist), D(0))
+    meses = meses_rbt12(db, e, comp, notas, hist)
+    rbt12 = sum((x["receita"] for x in meses), D(0))
+    folha12 = sum((x["folha"] for x in meses), D(0))
 
     meses_ativ = 12
     if e.data_abertura:
@@ -98,7 +116,10 @@ def previa(eid: int, comp: str, db: Session = Depends(get_db)):
     mes = _mes(comp)
     res, qtd, folha12 = dados_apuracao(db, e, mes)
     salva = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
-    return {"calculo": res.como_dict(), "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva)}
+    meses = [{"competencia": x["mes"].strftime("%Y-%m"), "receita": str(x["receita"]), "folha": str(x["folha"]),
+              "origem": x["origem"], "notas": x["notas"]} for x in meses_rbt12(db, e, mes)]
+    return {"calculo": res.como_dict(), "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva),
+            "meses": meses}
 
 
 @router.post("/{comp}")
@@ -152,7 +173,10 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     if a.situacao == "transmitida" and pedido.transmitir:
         raise HTTPException(400, "Esta competência já foi transmitida")
     det = json.loads(a.detalhes_json)
-    decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes))
+    meses = meses_rbt12(db, e, a.competencia)
+    anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
+    folhas = {x["mes"].strftime("%Y%m"): x["folha"] for x in meses} if e.fator_r else None
+    decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas)
     pa = int(a.competencia.strftime("%Y%m"))
     try:
         resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)

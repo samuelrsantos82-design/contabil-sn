@@ -129,6 +129,9 @@ class ClienteIntegra:
         if r.status_code >= 300:
             msgs = "; ".join(m.get("texto", "") for m in js.get("mensagens", []) if isinstance(m, dict))
             raise ErroIntegra(f"SERPRO ({r.status_code}): {msgs or r.text[:300]}", js)
+        if js.get("status") and int(js["status"]) >= 300:
+            msgs = "; ".join(m.get("texto", "") for m in js.get("mensagens", []) if isinstance(m, dict))
+            raise ErroIntegra(f"SERPRO ({js['status']}): {msgs}", js)
         if isinstance(js.get("dados"), str) and js["dados"]:
             try:
                 js["dados"] = json.loads(js["dados"])
@@ -170,20 +173,39 @@ ATIVIDADES_PADRAO = {
 }
 
 
-def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float) -> dict:
-    """Monta o objeto 'declaracao' do TRANSDECLARACAO11 a partir das parcelas apuradas."""
-    atividades = []
+def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
+                      receitas_anteriores: dict | None = None, folhas: dict | None = None) -> dict:
+    """Monta o objeto 'declaracao' do TRANSDECLARACAO11 a partir das parcelas apuradas.
+
+    Regras do manual (Entregar Declaração Mensal):
+    - atividade com valor zero é recusada ("O valor da atividade deve ser maior que zero");
+    - sem receita no mês (sem movimento), o estabelecimento vai SEM a lista de atividades.
+    receitas_anteriores / folhas: {AAAAMM: valor} dos meses anteriores (o PGDAS-D ignora
+    os que já foram declarados; servem para a 1ª declaração e para o Fator R).
+    """
+    por_atividade: dict[int, float] = {}
     for p in parcelas:
-        chave = (p["anexo"], bool(p["iss_retido"]))
         valor = round(float(p["receita"]), 2)
-        atividades.append({
-            "idAtividade": ATIVIDADES_PADRAO.get(chave, 14),
-            "valorAtividade": valor,
-            "receitasAtividade": [{"valor": valor}],
-        })
-    return {
+        if valor <= 0:
+            continue
+        ida = ATIVIDADES_PADRAO.get((p["anexo"], bool(p["iss_retido"])), 14)
+        por_atividade[ida] = round(por_atividade.get(ida, 0) + valor, 2)
+    estab: dict = {"cnpjCompleto": cnpj}
+    if por_atividade:
+        estab["atividades"] = [{"idAtividade": ida, "valorAtividade": v, "receitasAtividade": [{"valor": v}]}
+                               for ida, v in por_atividade.items()]
+    decl = {
         "tipoDeclaracao": 1,
-        "receitaPaCompetenciaInterno": round(float(receita_mes), 2),
+        "receitaPaCompetenciaInterno": round(sum(por_atividade.values()), 2) if por_atividade else 0,
         "receitaPaCompetenciaExterno": 0,
-        "estabelecimentos": [{"cnpjCompleto": cnpj, "atividades": atividades}],
+        "estabelecimentos": [estab],
     }
+    if receitas_anteriores:
+        decl["receitasBrutasAnteriores"] = [{"pa": int(pa), "valorInterno": round(float(v), 2), "valorExterno": 0}
+                                            for pa, v in sorted(receitas_anteriores.items())]
+    if folhas:
+        decl["folhasSalario"] = [{"pa": int(pa), "valor": round(float(v), 2)}
+                                 for pa, v in sorted(folhas.items()) if float(v) > 0]
+        if not decl["folhasSalario"]:
+            del decl["folhasSalario"]
+    return decl

@@ -1,5 +1,5 @@
 import { FormEvent, useRef, useState, useEffect } from "react";
-import { Building2, Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
+import { Building2, CloudDownload, Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { api, baixar, brl, CnaeEmpresa, Empresa, fmtCnpj, fmtComp, rotuloAnexo } from "../api";
 import { useApp } from "../contexto";
 import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
@@ -260,6 +260,30 @@ type Linha = { competencia: string; receita: string; folha: string };
 function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () => void }) {
   const avisar = useAviso();
   const [linhas, setLinhas] = useState<Linha[]>([]);
+  const [consultando, setConsultando] = useState(false);
+  const [origem, setOrigem] = useState("");
+
+  const consultar = async () => {
+    setConsultando(true);
+    try {
+      const r = await api.post<{ periodo_consultado: string; numero_declaracao?: string; meses: { competencia: string; receita: string | null; folha: string | null }[] }>(
+        `/api/empresas/${empresa.id}/receitas-historicas/consultar-serpro`);
+      const mapa = Object.fromEntries(r.meses.map((m) => [m.competencia, m]));
+      let n = 0;
+      setLinhas((ls) => ls.map((l) => {
+        const m = mapa[l.competencia];
+        if (!m) return l;
+        n++;
+        return { ...l, receita: m.receita ?? l.receita, folha: m.folha ?? (l.folha || "0") };
+      }));
+      setOrigem(`Valores da declaração do PGDAS-D de ${fmtComp(r.periodo_consultado)}${r.numero_declaracao ? ` (nº ${r.numero_declaracao})` : ""}. Confira e clique em Salvar.`);
+      avisar("ok", `SERPRO: ${n} mês(es) preenchido(s)`);
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    } finally {
+      setConsultando(false);
+    }
+  };
 
   useEffect(() => {
     api.get<Linha[]>(`/api/empresas/${empresa.id}/receitas-historicas`).then((salvas) => {
@@ -293,6 +317,11 @@ function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () 
       <p className="mb-4 text-sm text-slate-500">
         Informe a receita bruta (e a folha, se usa Fator R) dos meses <b>antes</b> de começar a usar o sistema. Meses deixados em branco usam as notas importadas.
       </p>
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
+        <p className="text-xs text-slate-600">{origem || "Busque no Integra Contador a receita bruta e a folha que já foram declaradas no PGDAS-D."}</p>
+        <Botao variante="secundario" icone={<CloudDownload className="h-4 w-4" />} carregando={consultando} onClick={consultar}
+          title="Consulta a última declaração do PGDAS-D no SERPRO (Integra Contador). Cada consulta pode ter custo no contrato.">Consultar</Botao>
+      </div>
       <div className="max-h-96 overflow-y-auto">
         <table className="tabela">
           <thead><tr><th>Mês</th><th>Receita bruta</th><th>Folha de salários</th></tr></thead>

@@ -94,3 +94,44 @@ def test_limpa_credencial_serpro():
     assert l("Basic xyz") == "xyz"
     assert l("basicoKey") == "basicoKey"
     assert l(None) == ""
+
+
+TEXTO_PGDAS = """Extrato do Simples Nacional
+Período de Apuração (PA): 04/2026
+Receita Bruta do PA (RPA) - Competência 80.220,40 0,00 80.220,40
+2.2) Receitas Brutas Anteriores (R$)
+2.2.1) Mercado Interno
+01/2025 69.536,00 02/2025 74.378,00 03/2025 70.080,00 04/2025 87.677,81
+01/2026 71.913,48 02/2026 115.716,00 03/2026 82.429,40
+2.2.2) Mercado Externo
+01/2025 0,00 02/2025 0,00
+2.3) Folha de Salários Anteriores (R$)
+01/2026 10.000,00 02/2026 12.500,50
+2.4) Fator r
+"""
+
+
+def test_le_pdf_pgdas():
+    from datetime import date
+    from decimal import Decimal as D
+
+    from app.services.pgdas_pdf import ler_texto
+    r = ler_texto(TEXTO_PGDAS)
+    assert r["pa"] == date(2026, 4, 1)
+    assert r["receitas"][date(2026, 4, 1)] == D("80220.40")
+    assert r["receitas"][date(2026, 2, 1)] == D("115716.00")
+    assert len(r["receitas"]) == 8  # 7 anteriores + PA, sem o mercado externo
+    assert r["folhas"] == {date(2026, 1, 1): D("10000.00"), date(2026, 2, 1): D("12500.50")}
+    assert ler_texto(TEXTO_PGDAS.replace("01/2026 10.000,00 02/2026 12.500,50", "Nenhuma"))["folhas"] == {}
+
+
+def test_declaracao_sem_atividade_zerada():
+    from app.services.integra_contador import montar_declaracao
+    d = montar_declaracao("11222333000181", [{"anexo": "III", "iss_retido": False, "receita": "0"},
+                                             {"anexo": "III", "iss_retido": False, "receita": "100.5"}], 100.5,
+                          {"202601": 10}, {"202601": 0, "202602": 50})
+    at = d["estabelecimentos"][0]["atividades"]
+    assert len(at) == 1 and at[0]["valorAtividade"] == 100.5
+    assert d["folhasSalario"] == [{"pa": 202602, "valor": 50.0}]
+    sem = montar_declaracao("11222333000181", [], 0)
+    assert "atividades" not in sem["estabelecimentos"][0] and sem["receitaPaCompetenciaInterno"] == 0

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertTriangle, Calculator, FileDown, Save, Send, ShieldCheck } from "lucide-react";
-import { api, brl, compAtual, fmtCnpj } from "../api";
+import { api, brl, compAtual, fmtCnpj, fmtComp } from "../api";
 import { useApp } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 
 type Parcela = { anexo: string; iss_retido: boolean; receita: string; faixa: number; aliquota_efetiva: string; tributos: Record<string, string>; valor: string };
 type Calculo = { rbt12: string; receita_mes: string; valor_das: string; parcelas: Parcela[]; avisos: string[] };
 type Salva = { situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string };
-type Previa = { calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null };
+type Mes = { competencia: string; receita: string; folha: string; origem: "informado" | "notas" | "sem dados"; notas: number };
+type Previa = { calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null; meses: Mes[] };
 
 const SITUACAO: Record<string, [string, "slate" | "azul" | "verde"]> = {
   rascunho: ["Rascunho salvo", "slate"],
@@ -87,6 +88,8 @@ export default function Apuracao() {
               </div>
             )}
 
+            {previa!.meses?.length > 0 && <Rbt12 meses={previa!.meses} rbt12={c.rbt12} fatorR={Number(previa!.folha12) > 0} />}
+
             <Cartao titulo="Memória de cálculo">
               {c.parcelas.length === 0 ? (
                 <p className="text-sm text-slate-500">Nenhuma nota emitida nesta competência. Importe as notas na tela de Notas fiscais.</p>
@@ -124,7 +127,7 @@ export default function Apuracao() {
                 <Etapa n={1} titulo="Salvar a prévia" texto="Grava o cálculo do sistema para esta competência.">
                   <Botao variante="secundario" icone={<Save className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar} disabled={s?.situacao === "transmitida"} className="w-full">Salvar apuração</Botao>
                 </Etapa>
-                <Etapa n={2} titulo="Conferir no PGDAS-D" texto="Envia ao Integra Contador só para calcular, sem transmitir.">
+                <Etapa n={2} titulo="Conferir no PGDAS-D" texto={Number(c.receita_mes) > 0 ? "Envia ao Integra Contador só para calcular, sem transmitir." : "Sem faturamento no mês: vai como declaração SEM MOVIMENTO (sem atividades)."}>
                   <Botao variante="secundario" icone={<ShieldCheck className="h-4 w-4" />} carregando={ocupado === "serpro"} onClick={calcularSerpro} disabled={!s || s.situacao === "transmitida"} className="w-full">Calcular no SERPRO</Botao>
                 </Etapa>
                 <Etapa n={3} titulo="Transmitir declaração" texto="Entrega o PGDAS-D oficialmente. Não pode ser desfeito (só retificado).">
@@ -227,5 +230,90 @@ function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: st
         </>
       )}
     </>
+  );
+}
+
+const ORIGEM: Record<Mes["origem"], [string, "azul" | "verde" | "slate"]> = {
+  informado: ["Informado / SERPRO", "verde"],
+  notas: ["Notas importadas", "azul"],
+  "sem dados": ["Sem dados", "slate"],
+};
+
+function mesCurto(c: string) {
+  const [a, m] = c.split("-");
+  return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][Number(m) - 1]}/${a.slice(2)}`;
+}
+
+function Rbt12({ meses, rbt12, fatorR }: { meses: Mes[]; rbt12: string; fatorR: boolean }) {
+  const [foco, setFoco] = useState<number | null>(null);
+  const valores = meses.map((m) => Number(m.receita));
+  const max = Math.max(...valores, 0);
+  // escala "redonda" para as linhas de grade
+  const passo = max > 0 ? Math.pow(10, Math.floor(Math.log10(max))) : 1;
+  const topo = max > 0 ? Math.ceil(max / passo) * passo : 1;
+  const grades = [topo, topo / 2, 0];
+  const curto = (v: number) => v >= 1e6 ? `${(v / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi` : v >= 1e3 ? `${(v / 1e3).toLocaleString("pt-BR", { maximumFractionDigits: 0 })} mil` : v.toLocaleString("pt-BR");
+  const semDados = meses.filter((m) => m.origem === "sem dados").length;
+
+  return (
+    <Cartao titulo="Faturamento dos 12 meses (RBT12)" acoes={<span className="text-sm text-slate-500">RBT12: <b className="text-slate-800">{brl(rbt12)}</b></span>}>
+      <div className="relative pl-14">
+        <div className="relative h-48">
+          {grades.map((g) => (
+            <div key={g} className="absolute inset-x-0 border-t border-slate-100" style={{ bottom: `${(g / topo) * 100}%` }}>
+              <span className="absolute -left-14 -translate-y-1/2 w-12 text-right text-[11px] tabular-nums text-slate-400">{curto(g)}</span>
+            </div>
+          ))}
+          <div className="absolute inset-0 flex items-end gap-[2px]">
+            {meses.map((m, i) => {
+              const v = valores[i];
+              return (
+                <div key={m.competencia} className="relative flex h-full flex-1 items-end justify-center"
+                  onMouseEnter={() => setFoco(i)} onMouseLeave={() => setFoco(null)}>
+                  <div className={`w-full max-w-10 rounded-t ${m.origem === "sem dados" ? "bg-slate-200" : foco === i ? "bg-emerald-700" : "bg-emerald-600"}`}
+                    style={{ height: v > 0 ? `max(${(v / topo) * 100}%, 2px)` : "2px" }} />
+                  {foco === i && (
+                    <div className="pointer-events-none absolute bottom-full z-10 mb-2 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-lg">
+                      <p className="font-medium capitalize">{fmtComp(m.competencia)}</p>
+                      <p className="tabular-nums">Receita: {brl(m.receita)}</p>
+                      {fatorR && <p className="tabular-nums">Folha: {brl(m.folha)}</p>}
+                      <p className="text-slate-300">{ORIGEM[m.origem][0]}{m.notas ? ` · ${m.notas} nota(s)` : ""}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="mt-1 flex gap-[2px]">
+          {meses.map((m) => <span key={m.competencia} className="flex-1 text-center text-[11px] text-slate-500">{mesCurto(m.competencia)}</span>)}
+        </div>
+      </div>
+      {semDados > 0 && (
+        <p className="mt-3 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" />{semDados} mês(es) sem dados. Informe em Empresas &gt; Receitas anteriores (ou use o botão Consultar do SERPRO).
+        </p>
+      )}
+
+      <details className="mt-4" open>
+        <summary className="cursor-pointer text-sm font-medium text-emerald-700">Ver tabela do RBT12 mês a mês</summary>
+        <div className="mt-3 overflow-x-auto">
+          <table className="tabela">
+            <thead><tr><th>Mês</th><th className="text-right">Receita bruta</th>{fatorR && <th className="text-right">Folha</th>}<th>Origem</th></tr></thead>
+            <tbody>
+              {meses.map((m) => (
+                <tr key={m.competencia}>
+                  <td className="capitalize">{fmtComp(m.competencia)}</td>
+                  <td className="text-right tabular-nums">{brl(m.receita)}</td>
+                  {fatorR && <td className="text-right tabular-nums">{brl(m.folha)}</td>}
+                  <td><Selo cor={ORIGEM[m.origem][1]}>{ORIGEM[m.origem][0]}</Selo>{m.notas > 0 && m.origem === "informado" && <span className="ml-2 text-xs text-slate-400">{m.notas} nota(s) no sistema</span>}</td>
+                </tr>
+              ))}
+              <tr className="font-semibold"><td>Total (RBT12)</td><td className="text-right tabular-nums">{brl(rbt12)}</td>{fatorR && <td className="text-right tabular-nums">{brl(meses.reduce((s, m) => s + Number(m.folha), 0))}</td>}<td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </Cartao>
   );
 }

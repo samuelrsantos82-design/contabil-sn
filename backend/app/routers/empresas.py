@@ -271,3 +271,60 @@ def salvar_historico(eid: int, itens: list[Receita], db: Session = Depends(get_d
         r.folha = it.folha
     db.commit()
     return listar_historico(eid, db)
+
+
+@router.post("/{eid}/receitas-historicas/consultar-serpro")
+def consultar_historico_serpro(eid: int, db: Session = Depends(get_db)):
+    """Busca no Integra Contador (PGDAS-D, serviço CONSULTIMADECREC14) a última
+    declaração transmitida e lê dela as receitas brutas anteriores e a folha de
+    salários. Não grava nada: a tela mostra os valores para conferir e salvar."""
+    import base64
+    import json as _json
+
+    from ..services.integra_contador import ErroIntegra
+    from ..services.pgdas_pdf import ler_pdf
+    from .apuracao import cliente_integra
+    e = _empresa(db, eid)
+    cli = cliente_integra(db)
+    hoje = date.today()
+    ano, mes = hoje.year, hoje.month
+    erros = []
+    for _ in range(3):  # mês passado; se ainda não foi declarado, os dois anteriores
+        mes -= 1
+        if mes == 0:
+            ano, mes = ano - 1, 12
+        pa = ano * 100 + mes
+        try:
+            resp = cli.ultima_declaracao(e.cnpj, pa)
+        except ErroIntegra as ex:
+            erros.append(f"{mes:02d}/{ano}: {ex}")
+            continue
+        dados = resp.get("dados")
+        if isinstance(dados, str):
+            try:
+                dados = _json.loads(dados)
+            except ValueError:
+                dados = None
+        if isinstance(dados, list):
+            dados = dados[0] if dados else None
+        arq = (dados or {}).get("declaracao") or {}
+        pdf_b64 = arq.get("pdf") if isinstance(arq, dict) else arq
+        if not pdf_b64:
+            erros.append(f"{mes:02d}/{ano}: declaração sem PDF")
+            continue
+        try:
+            lido = ler_pdf(base64.b64decode(pdf_b64))
+        except Exception as ex:  # noqa: BLE001
+            raise HTTPException(502, f"Não consegui ler o PDF da declaração de {mes:02d}/{ano}: {ex}")
+        meses = sorted(set(lido["receitas"]) | set(lido["folhas"]))
+        if not meses:
+            erros.append(f"{mes:02d}/{ano}: não encontrei receitas no PDF")
+            continue
+        return {
+            "periodo_consultado": f"{ano}-{mes:02d}",
+            "numero_declaracao": (dados or {}).get("numeroDeclaracao"),
+            "meses": [{"competencia": m.strftime("%Y-%m"),
+                       "receita": str(lido["receitas"][m]) if m in lido["receitas"] else None,
+                       "folha": str(lido["folhas"][m]) if m in lido["folhas"] else None} for m in meses],
+        }
+    raise HTTPException(502, "Não encontrei declaração do PGDAS-D nos últimos 3 meses. " + " | ".join(erros))
