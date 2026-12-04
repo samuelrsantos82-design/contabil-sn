@@ -41,3 +41,16 @@ Filename: "{app}\ContabilSN.exe"; Description: "Abrir o Contábil SN"; Flags: no
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/IM ContabilSN.exe /F"; Flags: runhidden; RunOnceId: "Fechar"
+
+[Code]
+// Antes de copiar os arquivos, fecha qualquer Contábil SN aberto (mesmo sem janela),
+// para que a versão nova substitua a antiga e seja ela que abra no navegador.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Codigo: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM ContabilSN.exe', '', SW_HIDE, ewWaitUntilTerminated, Codigo) then
+    Codigo := -1;
+  Sleep(1000);
+  Result := '';
+end;

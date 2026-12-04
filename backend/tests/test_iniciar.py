@@ -32,3 +32,29 @@ def test_inicia_sem_console(tmp_path):
     finally:
         p.terminate()
         p.wait()
+
+
+def test_abre_navegador_se_mesma_versao_e_troca_se_diferente(monkeypatch):
+    import iniciar
+    from app import __version__
+
+    abertos, encerrou = [], []
+    monkeypatch.setattr(iniciar, "porta_livre", lambda h, p: False)
+    monkeypatch.setattr(iniciar.webbrowser, "open", lambda u: abertos.append(u))
+    monkeypatch.setattr(iniciar, "preparar_saida", lambda pasta: None)
+
+    monkeypatch.setattr(iniciar, "versao_em_execucao", lambda p: __version__)
+    iniciar.main()
+    assert abertos and not encerrou
+
+    # versão antiga rodando: tenta encerrar; se a porta não liberar, só abre o navegador
+    monkeypatch.setattr(iniciar, "versao_em_execucao", lambda p: "0.1.2")
+    monkeypatch.setattr(iniciar, "encerrar_versao_antiga", lambda h, p: encerrou.append(p) or False)
+    iniciar.main()
+    assert encerrou and len(abertos) == 2
+
+
+def test_index_sem_cache(client):
+    r = client.get("/")
+    if r.status_code == 200:
+        assert "no-cache" in r.headers["cache-control"]

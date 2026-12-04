@@ -52,5 +52,6 @@ def spa(caminho: str):
         return FileResponse(arquivo)
     index = STATIC / "index.html"
     if index.exists():
-        return FileResponse(index)
+        # Sem cache: depois de atualizar, o navegador sempre pega a tela nova
+        return FileResponse(index, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
     return JSONResponse({"detail": "Interface não compilada. Rode o build do frontend."}, status_code=503)
