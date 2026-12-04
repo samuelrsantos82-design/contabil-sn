@@ -12,6 +12,7 @@ export default function Configuracoes() {
       <Cabecalho titulo="Configurações" />
       <div className="grid gap-6 lg:grid-cols-2">
         {usuario?.admin && <IntegraContador />}
+        {usuario?.admin && <Analista />}
         <TrocarSenha />
         <Atualizacao />
       </div>
@@ -43,14 +44,14 @@ function IntegraContador() {
   };
 
   return (
-    <Cartao titulo="Integra Contador (SERPRO)" acoes={cfg.credenciais_salvas ? <Selo cor="verde">credenciais salvas</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
+    <Cartao titulo="Escritório e Integra Contador (SERPRO)" acoes={cfg.credenciais_salvas ? <Selo cor="verde">credenciais salvas</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
       <form onSubmit={salvar} className="space-y-4">
         <Campo rotulo="CNPJ do contratante (escritório)"><input className="input" value={fmtCnpj(cfg.cnpj_contratante.replace(/\D/g, "")) || cfg.cnpj_contratante} onChange={(e) => setCfg({ ...cfg, cnpj_contratante: e.target.value })} required /></Campo>
         <div className="grid grid-cols-2 gap-3">
           <Campo rotulo="Consumer Key" dica={cfg.credenciais_salvas ? "Deixe em branco para manter" : "Fornecida pela Loja SERPRO"}><input className="input" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" /></Campo>
           <Campo rotulo="Consumer Secret" dica={cfg.credenciais_salvas ? "Deixe em branco para manter" : undefined}><input type="password" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" /></Campo>
         </div>
-        <Campo rotulo="Certificado e-CNPJ do escritório">
+        <Campo rotulo="Certificado e-CNPJ do escritório" dica="Usado no Integra Contador e para buscar as NFS-e dos clientes por procuração">
           <select className="input" value={cfg.certificado_id ?? ""} onChange={(e) => setCfg({ ...cfg, certificado_id: e.target.value ? Number(e.target.value) : null })}>
             <option value="">— selecione —</option>
             {certs.map((c) => <option key={c.id} value={c.id}>{c.descricao} ({fmtCnpj(c.documento)})</option>)}
@@ -114,6 +115,37 @@ function Atualizacao() {
         </div>
       )}
       <Botao variante="secundario" className="mt-4" carregando={verificando} onClick={verificar}>Verificar agora</Botao>
+    </Cartao>
+  );
+}
+
+function Analista() {
+  const avisar = useAviso();
+  const [cfg, setCfg] = useState<{ configurado: boolean; final: string | null } | null>(null);
+  const [chave, setChave] = useState("");
+  useEffect(() => { api.get<any>("/api/sistema/analista").then(setCfg); }, []);
+  const salvar = async (remover = false) => {
+    try {
+      setCfg(await api.put("/api/sistema/analista", remover ? { remover: true } : { api_key: chave }));
+      setChave("");
+      avisar("ok", remover ? "Chave removida" : "Chave salva");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
+  };
+  return (
+    <Cartao titulo="Analista (IA)" acoes={cfg?.configurado ? <Selo cor="verde">chave ...{cfg.final}</Selo> : <Selo cor="amarelo">não configurado</Selo>}>
+      <p className="mb-4 text-sm text-slate-500">
+        O Analista classifica os CNAEs (anexo, Fator R e vedações) usando o Claude. Crie uma chave em{" "}
+        <a className="text-emerald-700 underline" href="https://console.anthropic.com/settings/keys" target="_blank">console.anthropic.com</a> (cobrança por uso, direto na sua conta Anthropic).
+      </p>
+      <Campo rotulo="Chave da API da Anthropic" dica="Guardada criptografada neste computador">
+        <input type="password" className="input" value={chave} onChange={(e) => setChave(e.target.value)} placeholder={cfg?.configurado ? "Deixe em branco para manter" : "sk-ant-..."} autoComplete="off" />
+      </Campo>
+      <div className="mt-4 flex justify-end gap-2">
+        {cfg?.configurado && <Botao variante="fantasma" onClick={() => salvar(true)}>Remover</Botao>}
+        <Botao onClick={() => salvar()} disabled={!chave}>Salvar</Botao>
+      </div>
     </Cartao>
   );
 }

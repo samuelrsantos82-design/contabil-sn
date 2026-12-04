@@ -35,8 +35,9 @@ export const api = {
 
 export type Usuario = { id: number; nome: string; email: string; admin: boolean; ativo: boolean };
 export type Certificado = { id: number; descricao: string; titular: string; documento: string; validade: string };
+export type CnaeEmpresa = { codigo: string; formatado: string; descricao?: string | null; principal: boolean; situacao: string | null; anexo: string | null; fator_r: boolean };
 export type Empresa = {
-  id: number; cnpj: string; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
+  id: number; codigo?: string | null; cnpj: string; anexo_manual: boolean; cnaes?: CnaeEmpresa[]; dados_cnpj_em?: string | null; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
   data_abertura?: string; anexo_padrao: string; fator_r: boolean; certificado_id?: number | null;
   ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number;
   certificado?: { titular: string; validade: string };
@@ -64,3 +65,18 @@ export const compAtual = () => {
   d.setMonth(d.getMonth() - 1); // normalmente apura-se o mês anterior
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
+
+/** Baixa um arquivo da API (ex.: planilhas) mantendo o login. */
+export async function baixar(url: string, nome: string) {
+  const r = await fetch(url, { credentials: "include" });
+  if (!r.ok) throw new ApiError((await r.json().catch(() => null))?.detail ?? r.statusText, r.status);
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export const rotuloAnexo = (c: { situacao: string | null; anexo: string | null; fator_r: boolean }) =>
+  c.situacao === null ? "Não classificado" : c.situacao === "vedado" ? "Vedado" : c.fator_r ? "III ou V (Fator R)" : c.anexo ? `Anexo ${c.anexo}` : "—";

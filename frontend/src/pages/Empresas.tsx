@@ -1,25 +1,57 @@
-import { FormEvent, useEffect, useState } from "react";
-import { Building2, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, Certificado, Empresa, brl, fmtCnpj, fmtComp, fmtData } from "../api";
+import { FormEvent, useRef, useState, useEffect } from "react";
+import { Building2, Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
+import { api, baixar, brl, CnaeEmpresa, Empresa, fmtCnpj, fmtComp, rotuloAnexo } from "../api";
 import { useApp } from "../contexto";
 import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 
-const VAZIA = { cnpj: "", razao_social: "", nome_fantasia: "", municipio: "", uf: "", data_abertura: "", anexo_padrao: "III", fator_r: false, certificado_id: null as number | null, ativa: true };
+type Form = {
+  codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
+  data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; ativa: boolean;
+  cnaes: CnaeEmpresa[] | null;
+};
+const VAZIA: Form = { codigo: "", cnpj: "", razao_social: "", nome_fantasia: "", municipio: "", uf: "", data_abertura: "", anexo_padrao: "III", fator_r: false, anexo_manual: false, ativa: true, cnaes: null };
+
+type ResultadoImportacao = { resumo: Record<string, number>; linhas: { linha: number; codigo?: string; cnpj: string; status: string; mensagem?: string; razao_social?: string }[] };
+
+export function SeloCnae({ c }: { c: { situacao: string | null; anexo: string | null; fator_r: boolean } }) {
+  const cor = c.situacao === null ? "slate" : c.situacao === "vedado" ? "vermelho" : c.situacao === "ambiguo" ? "amarelo" : "azul";
+  return <Selo cor={cor}>{rotuloAnexo(c)}{c.situacao === "ambiguo" ? " · ambíguo" : ""}</Selo>;
+}
 
 export default function Empresas() {
   const { empresas, recarregarEmpresas, setEmpresaId } = useApp();
   const avisar = useAviso();
-  const [certs, setCerts] = useState<Certificado[]>([]);
-  const [form, setForm] = useState<typeof VAZIA | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
   const [editando, setEditando] = useState<number | null>(null);
   const [historico, setHistorico] = useState<Empresa | null>(null);
   const [salvando, setSalvando] = useState(false);
-
-  useEffect(() => { api.get<Certificado[]>("/api/certificados").then(setCerts); }, []);
+  const [consultando, setConsultando] = useState(false);
+  const [importando, setImportando] = useState(false);
+  const [resultado, setResultado] = useState<ResultadoImportacao | null>(null);
+  const [busca, setBusca] = useState("");
+  const arquivo = useRef<HTMLInputElement>(null);
 
   const abrir = (e?: Empresa) => {
     setEditando(e?.id ?? null);
-    setForm(e ? { ...VAZIA, ...Object.fromEntries(Object.entries(e).map(([k, v]) => [k, v ?? ""])), certificado_id: e.certificado_id ?? null } as typeof VAZIA : { ...VAZIA });
+    setForm(e ? {
+      codigo: e.codigo ?? "", cnpj: fmtCnpj(e.cnpj), razao_social: e.razao_social, nome_fantasia: e.nome_fantasia ?? "",
+      municipio: e.municipio ?? "", uf: e.uf ?? "", data_abertura: e.data_abertura ?? "", anexo_padrao: e.anexo_padrao,
+      fator_r: e.fator_r, anexo_manual: e.anexo_manual, ativa: e.ativa, cnaes: null,
+    } : { ...VAZIA });
+  };
+
+  const consultar = async () => {
+    if (!form) return;
+    setConsultando(true);
+    try {
+      const d = await api.get<any>(`/api/empresas/consulta-cnpj/${form.cnpj.replace(/\D/g, "")}`);
+      setForm({ ...form, razao_social: d.razao_social, nome_fantasia: d.nome_fantasia ?? "", municipio: d.municipio ?? "", uf: d.uf ?? "", data_abertura: d.data_abertura ?? "", cnaes: d.cnaes });
+      avisar("ok", `Dados de ${d.razao_social} preenchidos pela Receita`);
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setConsultando(false);
+    }
   };
 
   const salvar = async (ev: FormEvent) => {
@@ -27,7 +59,7 @@ export default function Empresas() {
     if (!form) return;
     setSalvando(true);
     try {
-      const corpo = { ...form, data_abertura: form.data_abertura || null };
+      const corpo = { ...form, codigo: form.codigo || null, data_abertura: form.data_abertura || null, cnaes: form.cnaes ?? undefined };
       const r = editando ? await api.put<Empresa>(`/api/empresas/${editando}`, corpo) : await api.post<Empresa>("/api/empresas", corpo);
       await recarregarEmpresas();
       setEmpresaId(r.id);
@@ -47,74 +79,174 @@ export default function Empresas() {
     avisar("ok", "Empresa excluída");
   };
 
-  // Ao digitar o CNPJ, sugere o certificado com o mesmo CNPJ
-  const aoMudarCnpj = (v: string) => {
-    const num = v.replace(/\D/g, "");
-    const cert = certs.find((c) => c.documento === num);
-    setForm((f) => f && { ...f, cnpj: v, certificado_id: f.certificado_id ?? cert?.id ?? null, razao_social: f.razao_social || cert?.titular || "" });
+  const atualizarCnpj = async (e: Empresa) => {
+    try {
+      await api.post(`/api/empresas/${e.id}/atualizar-cnpj`);
+      await recarregarEmpresas();
+      avisar("ok", "Dados atualizados pela Receita");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
   };
+
+  const importar = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const fd = new FormData();
+    fd.append("arquivo", files[0]);
+    setImportando(true);
+    try {
+      const r = await api.post<ResultadoImportacao>("/api/empresas/excel/importar", fd);
+      setResultado(r);
+      await recarregarEmpresas();
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setImportando(false);
+      if (arquivo.current) arquivo.current.value = "";
+    }
+  };
+
+  const termo = busca.trim().toLowerCase();
+  const digitos = termo.replace(/\D/g, "");
+  const filtradas = empresas.filter((e) => !termo || `${e.codigo ?? ""} ${e.razao_social} ${e.nome_fantasia ?? ""}`.toLowerCase().includes(termo) || (digitos.length >= 3 && e.cnpj.includes(digitos)));
 
   return (
     <>
-      <Cabecalho titulo="Empresas" subtitulo="Clientes do Simples Nacional atendidos pelo escritório" acoes={<Botao icone={<Plus className="h-4 w-4" />} onClick={() => abrir()}>Nova empresa</Botao>} />
+      <Cabecalho titulo="Empresas" subtitulo="Clientes do Simples Nacional atendidos pelo escritório" acoes={<>
+        <input ref={arquivo} type="file" accept=".xlsx" hidden onChange={(e) => importar(e.target.files)} />
+        <Botao variante="secundario" icone={<FileSpreadsheet className="h-4 w-4" />} onClick={() => baixar("/api/empresas/excel/modelo", "modelo_importacao_empresas.xlsx")}>Modelo</Botao>
+        <Botao variante="secundario" icone={<Upload className="h-4 w-4" />} carregando={importando} onClick={() => arquivo.current?.click()}>{importando ? "Importando e consultando CNPJs..." : "Importar Excel"}</Botao>
+        <Botao variante="secundario" icone={<Download className="h-4 w-4" />} onClick={() => baixar("/api/empresas/excel/exportar", "empresas.xlsx").catch((e) => avisar("erro", e.message))}>Exportar Excel</Botao>
+        <Botao icone={<Plus className="h-4 w-4" />} onClick={() => abrir()}>Nova empresa</Botao>
+      </>} />
       <Cartao>
         {empresas.length === 0 ? (
-          <Vazio icone={<Building2 />} titulo="Nenhuma empresa ainda" texto="Cadastre a primeira empresa para importar notas e apurar o Simples." acao={<Botao onClick={() => abrir()}>Cadastrar empresa</Botao>} />
+          <Vazio icone={<Building2 />} titulo="Nenhuma empresa ainda" texto="Cadastre uma empresa ou importe uma planilha com Código e CNPJ: o resto é preenchido pela Receita." acao={<Botao onClick={() => abrir()}>Cadastrar empresa</Botao>} />
         ) : (
-          <table className="tabela">
-            <thead><tr><th>Empresa</th><th>CNPJ</th><th>Anexo</th><th>Certificado</th><th>Notas</th><th>Última importação</th><th></th></tr></thead>
-            <tbody>
-              {empresas.map((e) => (
-                <tr key={e.id}>
-                  <td><p className="font-medium">{e.razao_social}</p><p className="text-xs text-slate-500">{e.municipio}{e.uf && `/${e.uf}`}</p></td>
-                  <td className="font-mono text-xs">{fmtCnpj(e.cnpj)}</td>
-                  <td><Selo cor="azul">{e.fator_r ? "III/V (Fator R)" : `Anexo ${e.anexo_padrao}`}</Selo></td>
-                  <td>{e.certificado ? <Selo cor={new Date(e.certificado.validade) < new Date() ? "vermelho" : "verde"}>até {fmtData(e.certificado.validade)}</Selo> : <Selo cor="amarelo">sem certificado</Selo>}</td>
-                  <td>{e.total_notas}</td>
-                  <td className="text-slate-500">{e.ultima_importacao ? new Date(e.ultima_importacao).toLocaleString("pt-BR") : "—"}</td>
-                  <td className="whitespace-nowrap text-right">
-                    <Botao variante="fantasma" onClick={() => setHistorico(e)} title="Receitas anteriores">RBT12</Botao>
-                    <Botao variante="fantasma" onClick={() => abrir(e)}><Pencil className="h-4 w-4" /></Botao>
-                    <Botao variante="fantasma" onClick={() => remover(e)}><Trash2 className="h-4 w-4 text-rose-500" /></Botao>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            <div className="relative mb-4 w-80">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Buscar por código, nome ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            </div>
+            <div className="-mx-5 -mb-5 overflow-x-auto">
+              <table className="tabela">
+                <thead><tr><th>Cód.</th><th>Empresa</th><th>CNPJ</th><th>CNAE principal</th><th>Anexo</th><th>Notas</th><th></th></tr></thead>
+                <tbody>
+                  {filtradas.map((e) => {
+                    const p = e.cnaes?.find((c) => c.principal);
+                    return (
+                      <tr key={e.id}>
+                        <td className="font-mono text-xs text-slate-500">{e.codigo ?? "—"}</td>
+                        <td><p className="font-medium">{e.razao_social}</p><p className="text-xs text-slate-500">{e.municipio}{e.uf && `/${e.uf}`}{e.data_abertura && ` · desde ${new Date(e.data_abertura + "T12:00").toLocaleDateString("pt-BR")}`}</p></td>
+                        <td className="whitespace-nowrap font-mono text-xs">{fmtCnpj(e.cnpj)}</td>
+                        <td className="max-w-72">{p ? <><p className="font-mono text-xs">{p.formatado}</p><p className="truncate text-xs text-slate-500" title={p.descricao ?? ""}>{p.descricao}</p></> : <Selo cor="amarelo">sem CNAE</Selo>}
+                          {(e.cnaes?.length ?? 0) > 1 && <p className="text-xs text-slate-400">+{(e.cnaes!.length - 1)} secundário(s)</p>}</td>
+                        <td><Selo cor="azul">{e.fator_r ? "III ou V (Fator R)" : `Anexo ${e.anexo_padrao}`}</Selo>{e.anexo_manual && <p className="mt-0.5 text-[11px] text-slate-400">definido à mão</p>}</td>
+                        <td>{e.total_notas}</td>
+                        <td className="whitespace-nowrap text-right">
+                          <Botao variante="fantasma" onClick={() => atualizarCnpj(e)} title="Atualizar dados pela Receita"><RefreshCw className="h-4 w-4" /></Botao>
+                          <Botao variante="fantasma" onClick={() => setHistorico(e)} title="Receitas anteriores">RBT12</Botao>
+                          <Botao variante="fantasma" onClick={() => abrir(e)}><Pencil className="h-4 w-4" /></Botao>
+                          <Botao variante="fantasma" onClick={() => remover(e)}><Trash2 className="h-4 w-4 text-rose-500" /></Botao>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </Cartao>
 
-      <Modal aberto={!!form} titulo={editando ? "Editar empresa" : "Nova empresa"} onFechar={() => setForm(null)} largura="max-w-2xl">
+      <Modal aberto={!!form} titulo={editando ? "Editar empresa" : "Nova empresa"} onFechar={() => setForm(null)} largura="max-w-3xl">
         {form && (
-          <form onSubmit={salvar} className="grid grid-cols-2 gap-4">
-            <Campo rotulo="CNPJ"><input className="input" value={form.cnpj} onChange={(e) => aoMudarCnpj(e.target.value)} required placeholder="00.000.000/0000-00" /></Campo>
-            <Campo rotulo="Data de abertura" dica="Usada no cálculo proporcional do 1º ano"><input type="date" className="input" value={form.data_abertura} onChange={(e) => setForm({ ...form, data_abertura: e.target.value })} /></Campo>
-            <div className="col-span-2"><Campo rotulo="Razão social"><input className="input" value={form.razao_social} onChange={(e) => setForm({ ...form, razao_social: e.target.value })} required /></Campo></div>
-            <Campo rotulo="Nome fantasia"><input className="input" value={form.nome_fantasia} onChange={(e) => setForm({ ...form, nome_fantasia: e.target.value })} /></Campo>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2"><Campo rotulo="Município"><input className="input" value={form.municipio} onChange={(e) => setForm({ ...form, municipio: e.target.value })} /></Campo></div>
-              <Campo rotulo="UF"><input className="input" maxLength={2} value={form.uf} onChange={(e) => setForm({ ...form, uf: e.target.value.toUpperCase() })} /></Campo>
+          <form onSubmit={salvar} className="grid grid-cols-6 gap-4">
+            <div className="col-span-1"><Campo rotulo="Código"><input className="input" value={form.codigo} onChange={(e) => setForm({ ...form, codigo: e.target.value })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="CNPJ">
+              <div className="flex gap-2">
+                <input className="input" value={form.cnpj} onChange={(e) => setForm({ ...form, cnpj: e.target.value })} required placeholder="00.000.000/0000-00" />
+                <Botao type="button" variante="secundario" carregando={consultando} onClick={consultar} icone={<Search className="h-4 w-4" />}>Buscar</Botao>
+              </div>
+            </Campo></div>
+            <div className="col-span-2"><Campo rotulo="Início das atividades"><input type="date" className="input" value={form.data_abertura} onChange={(e) => setForm({ ...form, data_abertura: e.target.value })} /></Campo></div>
+            <div className="col-span-6"><Campo rotulo="Razão social"><input className="input" value={form.razao_social} onChange={(e) => setForm({ ...form, razao_social: e.target.value })} required /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Nome fantasia"><input className="input" value={form.nome_fantasia} onChange={(e) => setForm({ ...form, nome_fantasia: e.target.value })} /></Campo></div>
+            <div className="col-span-2"><Campo rotulo="Município"><input className="input" value={form.municipio} onChange={(e) => setForm({ ...form, municipio: e.target.value })} /></Campo></div>
+            <div className="col-span-1"><Campo rotulo="UF"><input className="input" maxLength={2} value={form.uf} onChange={(e) => setForm({ ...form, uf: e.target.value.toUpperCase() })} /></Campo></div>
+
+            {(form.cnaes ?? empresas.find((x) => x.id === editando)?.cnaes ?? []).length > 0 && (
+              <div className="col-span-6">
+                <span className="label">CNAEs {form.cnaes ? "(da consulta, ainda não salvos)" : ""}</span>
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200">
+                  <table className="tabela">
+                    <thead><tr><th>CNAE</th><th>Descrição</th><th>Fator R</th><th>Anexo</th></tr></thead>
+                    <tbody>
+                      {(form.cnaes ?? empresas.find((x) => x.id === editando)?.cnaes ?? []).map((c) => (
+                        <tr key={c.codigo}>
+                          <td className="whitespace-nowrap font-mono text-xs">{c.formatado}{c.principal && <> <Selo cor="verde">principal</Selo></>}</td>
+                          <td className="text-xs">{c.descricao}</td>
+                          <td className="text-xs">{c.situacao === null ? "—" : c.fator_r ? "Sim" : "Não"}</td>
+                          <td><SeloCnae c={c} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">Fator R e Anexo vêm do menu CNAE. Para mudar, classifique o CNAE lá.</p>
+              </div>
+            )}
+
+            <div className="col-span-6 rounded-lg bg-slate-50 p-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={!form.anexo_manual} onChange={(e) => setForm({ ...form, anexo_manual: !e.target.checked })} />
+                Anexo padrão automático (segue a classificação do CNAE principal)
+              </label>
+              {form.anexo_manual && (
+                <div className="mt-3 grid grid-cols-2 gap-4">
+                  <Campo rotulo="Anexo padrão">
+                    <select className="input" value={form.anexo_padrao} onChange={(e) => setForm({ ...form, anexo_padrao: e.target.value })}>
+                      {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
+                    </select>
+                  </Campo>
+                  <label className="mt-6 flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={form.fator_r} onChange={(e) => setForm({ ...form, fator_r: e.target.checked })} /> Sujeita ao Fator R
+                  </label>
+                </div>
+              )}
             </div>
-            <Campo rotulo="Anexo padrão dos serviços">
-              <select className="input" value={form.anexo_padrao} onChange={(e) => setForm({ ...form, anexo_padrao: e.target.value })}>
-                {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
-              </select>
-            </Campo>
-            <Campo rotulo="Certificado digital (busca de notas)">
-              <select className="input" value={form.certificado_id ?? ""} onChange={(e) => setForm({ ...form, certificado_id: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">— nenhum —</option>
-                {certs.map((c) => <option key={c.id} value={c.id}>{c.descricao} ({fmtCnpj(c.documento)})</option>)}
-              </select>
-            </Campo>
-            <label className="col-span-2 flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={form.fator_r} onChange={(e) => setForm({ ...form, fator_r: e.target.checked })} />
-              Atividade sujeita ao Fator R (Anexo III se folha ≥ 28% da receita, senão Anexo V)
-            </label>
-            <div className="col-span-2 flex justify-end gap-2 pt-2">
+            <div className="col-span-6 flex justify-end gap-2 pt-1">
               <Botao type="button" variante="secundario" onClick={() => setForm(null)}>Cancelar</Botao>
               <Botao type="submit" carregando={salvando}>Salvar</Botao>
             </div>
           </form>
+        )}
+      </Modal>
+
+      <Modal aberto={!!resultado} titulo="Resultado da importação" onFechar={() => setResultado(null)} largura="max-w-2xl">
+        {resultado && (
+          <>
+            <div className="mb-4 flex flex-wrap gap-2">
+              <Selo cor="verde">{resultado.resumo.criada} criada(s)</Selo>
+              <Selo cor="azul">{resultado.resumo.atualizada} atualizada(s)</Selo>
+              {resultado.resumo.pendente > 0 && <Selo cor="amarelo">{resultado.resumo.pendente} sem dados da Receita</Selo>}
+              {resultado.resumo.erro > 0 && <Selo cor="vermelho">{resultado.resumo.erro} com erro</Selo>}
+            </div>
+            <div className="max-h-96 overflow-y-auto">
+              <table className="tabela">
+                <thead><tr><th>Linha</th><th>Cód.</th><th>CNPJ</th><th>Resultado</th></tr></thead>
+                <tbody>
+                  {resultado.linhas.map((l) => (
+                    <tr key={l.linha}>
+                      <td>{l.linha}</td><td>{l.codigo}</td><td className="font-mono text-xs">{fmtCnpj(l.cnpj)}</td>
+                      <td className="text-xs">{l.status === "erro" || l.status === "pendente" ? <span className={l.status === "erro" ? "text-rose-600" : "text-amber-600"}>{l.mensagem}</span> : l.razao_social}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {resultado.resumo.pendente > 0 && <p className="mt-3 text-xs text-slate-500">As empresas sem dados foram criadas; use o botão ↻ na lista para consultar de novo.</p>}
+          </>
         )}
       </Modal>
 

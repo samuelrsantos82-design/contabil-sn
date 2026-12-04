@@ -76,8 +76,8 @@ export default function Notas() {
         acoes={<>
           <input ref={arquivo} type="file" accept=".xml,.zip" multiple hidden onChange={(e) => enviarXml(e.target.files)} />
           <Botao variante="secundario" icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar XML/ZIP</Botao>
-          <Botao icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarPortal} disabled={!empresa.certificado_id}
-            title={!empresa.certificado_id ? "Vincule um certificado à empresa" : ""}>Buscar no Portal Nacional</Botao>
+          <Botao icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarPortal}
+            title="Usa o certificado do escritório (procuração) ou o da própria empresa">Buscar no Portal Nacional</Botao>
         </>}
       />
 
@@ -102,7 +102,7 @@ export default function Notas() {
 
       <Cartao>
         {!dados || dados.notas.length === 0 ? (
-          <Vazio icone={<FileText />} titulo="Nenhuma nota neste filtro" texto="Busque no Portal Nacional (precisa do certificado A1 da empresa) ou importe arquivos XML." />
+          <Vazio icone={<FileText />} titulo="Nenhuma nota neste filtro" texto="Busque no Portal Nacional (com o certificado do escritório, por procuração) ou importe arquivos XML." />
         ) : (
           <div className="-m-5 overflow-x-auto">
             <table className="tabela">

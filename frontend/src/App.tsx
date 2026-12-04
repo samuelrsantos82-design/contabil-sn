@@ -11,6 +11,7 @@ import Empresas from "./pages/Empresas";
 import Notas from "./pages/Notas";
 import Apuracao from "./pages/Apuracao";
 import Certificados from "./pages/Certificados";
+import CnaePagina from "./pages/Cnae";
 import Usuarios from "./pages/Usuarios";
 import Configuracoes from "./pages/Configuracoes";
 
@@ -41,6 +42,7 @@ export default function App() {
                 <Route path="empresas" element={<Empresas />} />
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
+                <Route path="cnae" element={<CnaePagina />} />
                 <Route path="certificados" element={<Certificados />} />
                 {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}
                 <Route path="configuracoes" element={<Configuracoes />} />

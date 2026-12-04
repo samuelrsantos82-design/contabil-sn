@@ -6,7 +6,7 @@ import { useApp } from "../contexto";
 import { Cabecalho } from "../components/ui";
 
 type Cartao = {
-  empresa_id: number; razao_social: string; cnpj: string; etapa: string; notas: number;
+  empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; etapa: string; notas: number;
   receita: string | null; valor_das: string | null; ultima_importacao: string | null; alertas: string[];
 };
 type Esteira = { competencia: string; vencimento: string; dias_para_vencer: number; etapas: { id: string; titulo: string }[]; cartoes: Cartao[] };
@@ -29,8 +29,9 @@ export default function Painel() {
   useEffect(() => { if (comp) api.get<Esteira>(`/api/esteira?competencia=${comp}`).then(setDados); }, [comp]);
 
   const filtrados = useMemo(() => {
-    const t = busca.toLowerCase().replace(/\D/g, "") || busca.toLowerCase();
-    return (dados?.cartoes ?? []).filter((c) => !busca || c.razao_social.toLowerCase().includes(busca.toLowerCase()) || c.cnpj.includes(t));
+    const termo = busca.trim().toLowerCase();
+    const dig = termo.replace(/\D/g, "");
+    return (dados?.cartoes ?? []).filter((c) => !termo || `${c.codigo ?? ""} ${c.razao_social}`.toLowerCase().includes(termo) || (dig.length >= 3 && c.cnpj.includes(dig)));
   }, [dados, busca]);
 
   const total = dados?.cartoes.length ?? 0;
@@ -72,7 +73,7 @@ export default function Painel() {
             </Indicador>
             <Indicador icone={<Wallet className="h-5 w-5 text-violet-600" />} rotulo="Total de DAS apurado" valor={brl(totalDas)} />
             <Indicador icone={<AlertTriangle className="h-5 w-5 text-amber-500" />} rotulo="Empresas com pendência" valor={String(comAlerta)}>
-              <p className="mt-1 text-xs text-slate-400">certificado ausente ou vencido</p>
+              <p className="mt-1 text-xs text-slate-400">certificado ou CNAE pendente</p>
             </Indicador>
           </div>
 
@@ -98,7 +99,7 @@ export default function Painel() {
                     {itens.map((c) => (
                       <button key={c.empresa_id} onClick={() => abrir(c)} className="w-full rounded-lg border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow">
                         <p className="truncate text-sm font-medium text-slate-800" title={c.razao_social}>{c.razao_social}</p>
-                        <p className="font-mono text-[11px] text-slate-400">{fmtCnpj(c.cnpj)}</p>
+                        <p className="font-mono text-[11px] text-slate-400">{c.codigo ? `${c.codigo} · ` : ""}{fmtCnpj(c.cnpj)}</p>
                         <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
                           <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" />{c.notas} nota(s)</span>
                           {c.valor_das && <span className="font-semibold text-slate-700">{brl(c.valor_das)}</span>}

@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { Building2, Calculator, FileText, KeyRound, LayoutDashboard, LogOut, Settings, Users, Download } from "lucide-react";
+import { Building2, Calculator, FileText, KeyRound, LayoutDashboard, LogOut, Settings, Users, Download, Tags } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, fmtCnpj } from "../api";
 import { useApp } from "../contexto";
@@ -21,6 +21,7 @@ export default function Layout() {
     { para: "/empresas", rotulo: "Empresas", icone: Building2 },
     { para: "/notas", rotulo: "Notas fiscais", icone: FileText },
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator },
+    { para: "/cnae", rotulo: "CNAE", icone: Tags },
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound },
     ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users }] : []),
     { para: "/configuracoes", rotulo: "Configurações", icone: Settings },
@@ -68,7 +69,7 @@ export default function Layout() {
           <span className="text-xs text-slate-500">Empresa</span>
           <select className="input max-w-md" value={empresaId ?? ""} onChange={(e) => setEmpresaId(Number(e.target.value))}>
             {empresas.length === 0 && <option value="">Nenhuma empresa cadastrada</option>}
-            {empresas.map((e) => <option key={e.id} value={e.id}>{e.razao_social} — {fmtCnpj(e.cnpj)}</option>)}
+            {empresas.map((e) => <option key={e.id} value={e.id}>{e.codigo ? `${e.codigo} · ` : ""}{e.razao_social} — {fmtCnpj(e.cnpj)}</option>)}
           </select>
         </div>
         <main className="mx-auto max-w-7xl px-8 py-8"><Outlet /></main>

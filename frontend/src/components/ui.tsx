@@ -73,7 +73,7 @@ export function Selo({ cor = "slate", children }: { cor?: "slate" | "verde" | "a
     vermelho: "bg-rose-50 text-rose-700 ring-rose-600/20",
     azul: "bg-sky-50 text-sky-700 ring-sky-600/20",
   }[cor];
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-transparent ${c}`}>{children}</span>;
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-transparent ${c}`}>{children}</span>;
 }
 
 export function Vazio({ icone, titulo, texto, acao }: { icone: ReactNode; titulo: string; texto?: string; acao?: ReactNode }) {
