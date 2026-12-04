@@ -52,14 +52,28 @@ def meses_rbt12(db: Session, e: Empresa, comp: date, notas=None, hist=None) -> l
         do_mes = [n for n in notas if _soma_mes(n.competencia, m.year, m.month)]
         soma_notas = sum((n.valor_servico for n in do_mes), D(0))
         h = hist.get(m)
+        informado = bool(h and h.tem_receita)
         linhas.append({
             "mes": m,
-            "receita": h.receita if h else soma_notas,  # valor informado prevalece
-            "folha": h.folha if h else D(0),
-            "origem": "informado" if h else ("notas" if do_mes else "sem dados"),
+            "receita": h.receita if informado else soma_notas,  # valor informado prevalece
+            "folha": h.folha if h and h.tem_folha else None,  # None = folha não informada
+            "origem": "informado" if informado else ("notas" if do_mes else "sem dados"),
             "notas": len(do_mes),
         })
     return linhas
+
+
+def folhas_13(db: Session, e: Empresa, comp: date) -> dict[date, D | None]:
+    """Folha dos 12 meses anteriores + o próprio PA (o PGDAS-D pede os 13 no Fator R)."""
+    hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == e.id))}
+    meses = list(reversed(list(_meses_anteriores(comp)))) + [comp]
+    return {m: (hist[m].folha if m in hist and hist[m].tem_folha else None) for m in meses}
+
+
+def exige_folha(e: Empresa, calculo: dict) -> bool:
+    """Atividades do Anexo III/V (sujeitas ao Fator R) exigem a folha no PGDAS-D."""
+    return bool(e.fator_r) or any(p.get("anexo") in ("III", "V") and float(p.get("receita") or 0) > 0
+                                  for p in calculo.get("parcelas", []))
 
 
 def dados_apuracao(db: Session, e: Empresa, comp: date):
@@ -68,7 +82,7 @@ def dados_apuracao(db: Session, e: Empresa, comp: date):
     hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == e.id))}
     meses = meses_rbt12(db, e, comp, notas, hist)
     rbt12 = sum((x["receita"] for x in meses), D(0))
-    folha12 = sum((x["folha"] for x in meses), D(0))
+    folha12 = sum((x["folha"] or D(0) for x in meses), D(0))
 
     meses_ativ = 12
     if e.data_abertura:
@@ -116,10 +130,12 @@ def previa(eid: int, comp: str, db: Session = Depends(get_db)):
     mes = _mes(comp)
     res, qtd, folha12 = dados_apuracao(db, e, mes)
     salva = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
-    meses = [{"competencia": x["mes"].strftime("%Y-%m"), "receita": str(x["receita"]), "folha": str(x["folha"]),
+    meses = [{"competencia": x["mes"].strftime("%Y-%m"), "receita": str(x["receita"]),
+              "folha": None if x["folha"] is None else str(x["folha"]),
               "origem": x["origem"], "notas": x["notas"]} for x in meses_rbt12(db, e, mes)]
+    fpa = folhas_13(db, e, mes)[mes]
     return {"calculo": res.como_dict(), "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva),
-            "meses": meses}
+            "meses": meses, "folha_pa": None if fpa is None else str(fpa), "exige_folha": exige_folha(e, res.como_dict())}
 
 
 @router.post("/{comp}")
@@ -175,14 +191,28 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     det = json.loads(a.detalhes_json)
     meses = meses_rbt12(db, e, a.competencia)
     anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
-    folhas = {x["mes"].strftime("%Y%m"): x["folha"] for x in meses} if e.fator_r else None
+    f13 = folhas_13(db, e, a.competencia)
+    if exige_folha(e, det):
+        faltam = [m.strftime("%m/%Y") for m, v in f13.items() if v is None]
+        if faltam:
+            raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
+                                + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
+    folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None}
     decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas)
     pa = int(a.competencia.strftime("%Y%m"))
     try:
         resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)
     except ErroIntegra as ex:
-        raise HTTPException(502, str(ex))
+        msg = str(ex)
+        if "folha de sal" in msg.lower():
+            msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
+                    "ou em Empresas > RBT12.")
+        raise HTTPException(502, msg)
     a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
+    if pedido.transmitir:
+        # A receita declarada passa a valer no RBT12 dos meses seguintes
+        from .empresas import gravar_historico
+        gravar_historico(db, e.id, a.competencia, {"receita": a.receita_mes})
     a.situacao = "transmitida" if pedido.transmitir else "calculada_serpro"
     dados = resp.get("dados") if isinstance(resp.get("dados"), dict) else {}
     if dados.get("idDeclaracao"):

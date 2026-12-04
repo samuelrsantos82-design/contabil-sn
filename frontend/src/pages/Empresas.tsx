@@ -145,7 +145,9 @@ export default function Empresas() {
                         <td>{e.total_notas}</td>
                         <td className="whitespace-nowrap text-right">
                           <Botao variante="fantasma" onClick={() => atualizarCnpj(e)} title="Atualizar dados pela Receita"><RefreshCw className="h-4 w-4" /></Botao>
-                          <Botao variante="fantasma" onClick={() => setHistorico(e)} title="Receitas anteriores">RBT12</Botao>
+                          <Botao variante="fantasma" onClick={() => setHistorico(e)}
+                            className={(e.rbt12_meses ?? 0) >= 12 ? "text-emerald-600! font-semibold" : (e.rbt12_meses ?? 0) > 0 ? "text-amber-600! font-semibold" : ""}
+                            title={(e.rbt12_meses ?? 0) > 0 ? `Receitas anteriores: ${e.rbt12_meses} de 13 meses preenchidos` : "Receitas anteriores: nada preenchido"}>RBT12</Botao>
                           <Botao variante="fantasma" onClick={() => abrir(e)}><Pencil className="h-4 w-4" /></Botao>
                           <Botao variante="fantasma" onClick={() => remover(e)}><Trash2 className="h-4 w-4 text-rose-500" /></Botao>
                         </td>
@@ -250,12 +252,13 @@ export default function Empresas() {
         )}
       </Modal>
 
-      {historico && <ModalHistorico empresa={historico} onFechar={() => setHistorico(null)} />}
+      {historico && <ModalHistorico empresa={historico} onFechar={() => { setHistorico(null); recarregarEmpresas(); }} />}
     </>
   );
 }
 
-type Linha = { competencia: string; receita: string; folha: string };
+type Linha = { competencia: string; receita: string | null; folha: string | null; receita_sistema?: string | null; fonte_sistema?: string | null };
+const FONTE: Record<string, string> = { transmitida: "declarada pelo sistema", "apuração": "apuração do sistema", notas: "notas importadas" };
 
 function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () => void }) {
   const avisar = useAviso();
@@ -286,21 +289,12 @@ function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () 
   };
 
   useEffect(() => {
-    api.get<Linha[]>(`/api/empresas/${empresa.id}/receitas-historicas`).then((salvas) => {
-      const mapa = Object.fromEntries(salvas.map((s) => [s.competencia, s]));
-      const d = new Date();
-      const ult: Linha[] = [];
-      for (let i = 1; i <= 13; i++) {
-        const m = new Date(d.getFullYear(), d.getMonth() - i, 1);
-        const c = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, "0")}`;
-        ult.push(mapa[c] ?? { competencia: c, receita: "", folha: "" });
-      }
-      setLinhas(ult);
-    });
+    api.get<Linha[]>(`/api/empresas/${empresa.id}/receitas-historicas`).then(setLinhas);
   }, [empresa.id]);
 
   const salvar = async () => {
-    const itens = linhas.filter((l) => l.receita !== "" || l.folha !== "").map((l) => ({ competencia: l.competencia, receita: l.receita || "0", folha: l.folha || "0" }));
+    const vazio = (v: string | null) => (v === null || v === "" ? null : v);
+    const itens = linhas.map((l) => ({ competencia: l.competencia, receita: vazio(l.receita), folha: vazio(l.folha) }));
     try {
       await api.put(`/api/empresas/${empresa.id}/receitas-historicas`, itens);
       avisar("ok", "Receitas salvas");
@@ -310,12 +304,12 @@ function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () 
     }
   };
 
-  const total = linhas.slice(0, 12).reduce((s, l) => s + Number(l.receita || 0), 0);
+  const total = linhas.slice(0, 12).reduce((s, l) => s + Number(l.receita || l.receita_sistema || 0), 0);
 
   return (
     <Modal aberto titulo={`Receitas anteriores — ${empresa.razao_social}`} onFechar={onFechar} largura="max-w-xl">
       <p className="mb-4 text-sm text-slate-500">
-        Informe a receita bruta (e a folha, se usa Fator R) dos meses <b>antes</b> de começar a usar o sistema. Meses deixados em branco usam as notas importadas.
+        Informe a receita bruta e a folha (obrigatória no Fator R, pode ser 0) dos meses <b>antes</b> de começar a usar o sistema. Receita em branco usa o valor do próprio sistema (apurações e notas), mostrado em cinza; a cada nova declaração transmitida pelo sistema, o mês é atualizado sozinho.
       </p>
       <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
         <p className="text-xs text-slate-600">{origem || "Busque no Integra Contador a receita bruta e a folha que já foram declaradas no PGDAS-D."}</p>
@@ -330,7 +324,12 @@ function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () 
               <tr key={l.competencia}>
                 <td className="capitalize">{fmtComp(l.competencia)}</td>
                 {(["receita", "folha"] as const).map((k) => (
-                  <td key={k}><input className="input py-1" type="number" step="0.01" min="0" value={l[k]} onChange={(e) => setLinhas(linhas.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} /></td>
+                  <td key={k}>
+                    <input className="input py-1" type="number" step="0.01" min="0" value={l[k] ?? ""}
+                      placeholder={k === "receita" && l.receita_sistema ? Number(l.receita_sistema).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : ""}
+                      onChange={(e) => setLinhas(linhas.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} />
+                    {k === "receita" && !l.receita && l.fonte_sistema && <p className="mt-0.5 text-[11px] text-slate-400">{FONTE[l.fonte_sistema] ?? l.fonte_sistema}</p>}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -338,7 +337,7 @@ function ModalHistorico({ empresa, onFechar }: { empresa: Empresa; onFechar: () 
         </table>
       </div>
       <div className="mt-4 flex items-center justify-between">
-        <span className="text-sm text-slate-500">Informado nos últimos 12 meses: <b>{brl(total)}</b></span>
+        <span className="text-sm text-slate-500">Total dos últimos 12 meses: <b>{brl(total)}</b></span>
         <Botao onClick={salvar}>Salvar</Botao>
       </div>
     </Modal>

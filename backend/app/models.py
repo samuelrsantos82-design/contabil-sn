@@ -142,6 +142,9 @@ class ReceitaHistorica(Base):
     competencia: Mapped[date] = mapped_column(Date)  # sempre dia 1
     receita: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
     folha: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    # False = campo não informado (receita: usa as notas; folha: falta informar)
+    tem_receita: Mapped[bool] = mapped_column(Boolean, default=True)
+    tem_folha: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Apuracao(Base):

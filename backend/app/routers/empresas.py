@@ -86,6 +86,10 @@ def publico(e: Empresa, db: Session | None = None):
         d["certificado"] = {"titular": e.certificado.titular, "validade": utc(e.certificado.validade).isoformat()}
     if db is not None:
         d["total_notas"] = db.scalar(select(func.count(NotaFiscal.id)).where(NotaFiscal.empresa_id == e.id))
+        meses = _meses_ate(_mes_passado(), 13)
+        d["rbt12_meses"] = db.scalar(select(func.count(ReceitaHistorica.id)).where(
+            ReceitaHistorica.empresa_id == e.id, ReceitaHistorica.tem_receita.is_(True),
+            ReceitaHistorica.competencia >= meses[-1], ReceitaHistorica.competencia <= meses[0]))
         d["cnaes"] = [{"codigo": c.codigo, "formatado": formatar(c.codigo), "descricao": c.descricao,
                        "principal": c.principal, **_classif(db, c.codigo)} for c in e.cnaes]
     return d
@@ -246,15 +250,74 @@ def remover(eid: int, db: Session = Depends(get_db)):
 # ---- Receitas de meses anteriores (para RBT12) ----
 class Receita(BaseModel):
     competencia: str  # AAAA-MM
-    receita: Decimal = Decimal(0)
-    folha: Decimal = Decimal(0)
+    receita: Decimal | None = None  # vazio = usa as notas / apuração do sistema
+    folha: Decimal | None = None    # vazio = não informada
+
+
+def _meses_ate(fim: date, n: int) -> list[date]:
+    """n meses terminando em 'fim' (inclusive), do mais recente ao mais antigo."""
+    res, ano, mes = [], fim.year, fim.month
+    for _ in range(n):
+        res.append(date(ano, mes, 1))
+        mes -= 1
+        if mes == 0:
+            ano, mes = ano - 1, 12
+    return res
+
+
+def _mes_passado() -> date:
+    hoje = date.today()
+    return date(hoje.year - (hoje.month == 1), (hoje.month - 2) % 12 + 1, 1)
 
 
 @router.get("/{eid}/receitas-historicas")
 def listar_historico(eid: int, db: Session = Depends(get_db)):
-    q = select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid).order_by(ReceitaHistorica.competencia)
-    return [{"competencia": r.competencia.strftime("%Y-%m"), "receita": str(r.receita), "folha": str(r.folha)}
-            for r in db.scalars(q)]
+    """Últimos 13 meses: o que foi informado (ou veio do SERPRO) e o que o próprio
+    sistema tem para o mês (apuração salva ou soma das notas)."""
+    from ..models import Apuracao
+    _empresa(db, eid)
+    hist = {r.competencia: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid))}
+    apur = {a.competencia: a for a in db.scalars(select(Apuracao).where(Apuracao.empresa_id == eid))}
+    notas = {}
+    for c, v in db.execute(select(NotaFiscal.competencia, NotaFiscal.valor_servico).where(
+            NotaFiscal.empresa_id == eid, NotaFiscal.tipo == "emitida", NotaFiscal.cancelada.is_(False))):
+        if c:
+            k = date(c.year, c.month, 1)
+            notas[k] = notas.get(k, Decimal(0)) + v
+    linhas = []
+    for m in _meses_ate(_mes_passado(), 13):
+        h, a = hist.get(m), apur.get(m)
+        if a:
+            sistema, fonte = a.receita_mes, ("transmitida" if a.situacao == "transmitida" else "apuração")
+        elif m in notas:
+            sistema, fonte = notas[m], "notas"
+        else:
+            sistema, fonte = None, None
+        linhas.append({
+            "competencia": m.strftime("%Y-%m"),
+            "receita": str(h.receita) if h and h.tem_receita else None,
+            "folha": str(h.folha) if h and h.tem_folha else None,
+            "receita_sistema": str(sistema) if sistema is not None else None,
+            "fonte_sistema": fonte,
+        })
+    return linhas
+
+
+def gravar_historico(db: Session, eid: int, comp: date, campos: dict):
+    """Grava só os campos informados (receita e/ou folha); None = limpa o campo."""
+    r = db.scalar(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid,
+                                                 ReceitaHistorica.competencia == comp))
+    if r is None:
+        r = ReceitaHistorica(empresa_id=eid, competencia=comp, receita=0, folha=0, tem_receita=False, tem_folha=False)
+        db.add(r)
+    if "receita" in campos:
+        r.tem_receita = campos["receita"] is not None
+        r.receita = campos["receita"] or Decimal(0)
+    if "folha" in campos:
+        r.tem_folha = campos["folha"] is not None
+        r.folha = campos["folha"] or Decimal(0)
+    if not r.tem_receita and not r.tem_folha:
+        db.delete(r) if r.id else db.expunge(r)
 
 
 @router.put("/{eid}/receitas-historicas")
@@ -262,13 +325,7 @@ def salvar_historico(eid: int, itens: list[Receita], db: Session = Depends(get_d
     _empresa(db, eid)
     for it in itens:
         comp = date.fromisoformat(it.competencia + "-01")
-        r = db.scalar(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid,
-                                                     ReceitaHistorica.competencia == comp))
-        if r is None:
-            r = ReceitaHistorica(empresa_id=eid, competencia=comp)
-            db.add(r)
-        r.receita = it.receita
-        r.folha = it.folha
+        gravar_historico(db, eid, comp, {k: getattr(it, k) for k in it.model_fields_set if k in ("receita", "folha")})
     db.commit()
     return listar_historico(eid, db)
 

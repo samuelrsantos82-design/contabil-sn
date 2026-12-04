@@ -39,7 +39,7 @@ export type CnaeEmpresa = { codigo: string; formatado: string; descricao?: strin
 export type Empresa = {
   id: number; codigo?: string | null; cnpj: string; anexo_manual: boolean; cnaes?: CnaeEmpresa[]; dados_cnpj_em?: string | null; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
   data_abertura?: string; anexo_padrao: string; fator_r: boolean; certificado_id?: number | null;
-  ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number;
+  ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number; rbt12_meses?: number;
   certificado?: { titular: string; validade: string };
 };
 export type Nota = {

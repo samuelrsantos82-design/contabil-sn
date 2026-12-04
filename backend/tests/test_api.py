@@ -98,3 +98,28 @@ def test_todas_as_empresas_e_sem_nf(client):
     cart = {c["empresa_id"]: c for c in client.get("/api/esteira", params={"competencia": "2026-11"}).json()["cartoes"]}
     assert cart[b]["etapa"] == "importado" and cart[b]["sem_notas"] is True
     assert cart[a]["etapa"] == "aguardando"
+
+
+def test_historico_parcial_e_folha_obrigatoria(client):
+    login(client)
+    eid = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "P", "anexo_padrao": "III",
+                                             "data_abertura": "2020-01-01"}).json()["id"]
+    client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-10").encode(), "text/xml"))])
+    # só a folha: a receita do mês continua vindo das notas
+    r = client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "folha": "0"}])
+    out = {x["competencia"]: x for x in r.json()}
+    if "2026-10" in out:
+        assert out["2026-10"]["receita"] is None and out["2026-10"]["folha"] == "0.00"
+    p = client.get(f"/api/empresas/{eid}/apuracoes/2026-11/previa").json()
+    assert p["meses"][-1]["receita"] == "1000.00" and p["meses"][-1]["folha"] == "0.00"
+    assert p["meses"][0]["folha"] is None
+    # receita informada prevalece; limpar volta para as notas
+    client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "receita": "5000"}])
+    assert client.get(f"/api/empresas/{eid}/apuracoes/2026-11/previa").json()["meses"][-1]["receita"] == "5000.00"
+    client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "receita": None}])
+    p = client.get(f"/api/empresas/{eid}/apuracoes/2026-11/previa").json()
+    assert p["meses"][-1]["receita"] == "1000.00" and p["meses"][-1]["folha"] == "0.00"
+    # Anexo III exige folha dos 13 meses antes de enviar ao SERPRO
+    client.post(f"/api/empresas/{eid}/apuracoes/2026-10")
+    r = client.post(f"/api/empresas/{eid}/apuracoes/2026-10/serpro", json={"transmitir": False})
+    assert r.status_code == 400 and "folha" in r.json()["detail"] and "10/2025" in r.json()["detail"]
