@@ -3,8 +3,10 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CONTABIL_DATA_DIR", str(tmp_path))
+    # Os testes cobrem o sistema com login; o modo sem login tem teste próprio
+    monkeypatch.setenv("CONTABIL_LOGIN", getattr(request, "param", "true"))
     from app import db
     from app.config import get_settings
     get_settings.cache_clear()

@@ -36,6 +36,8 @@ def usuario_atual(request: Request, db: Session = Depends(get_db)) -> Usuario:
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             token = auth[7:]
+    if not get_settings().login:
+        return usuario_padrao(db)
     if not token:
         raise HTTPException(401, "Faça login para continuar")
     try:
@@ -45,6 +47,21 @@ def usuario_atual(request: Request, db: Session = Depends(get_db)) -> Usuario:
     u = db.get(Usuario, int(dados["sub"]))
     if not u or not u.ativo:
         raise HTTPException(401, "Usuário inativo")
+    return u
+
+
+def usuario_padrao(db: Session) -> Usuario:
+    """Com o login desligado, todos entram como o primeiro administrador ativo.
+    Se ainda não houver usuário, cria um "Administrador" (a senha é aleatória e
+    pode ser trocada quando o login for religado)."""
+    from sqlalchemy import select
+    u = db.scalar(select(Usuario).where(Usuario.admin.is_(True), Usuario.ativo.is_(True)).order_by(Usuario.id))
+    if u is None:
+        import secrets
+        u = Usuario(nome="Administrador", email="admin@local", senha_hash=hash_senha(secrets.token_urlsafe(24)),
+                    admin=True)
+        db.add(u)
+        db.commit()
     return u
 
 

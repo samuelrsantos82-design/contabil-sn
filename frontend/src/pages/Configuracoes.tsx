@@ -13,7 +13,7 @@ export default function Configuracoes() {
       <div className="grid gap-6 lg:grid-cols-2">
         {usuario?.admin && <IntegraContador />}
         {usuario?.admin && <Analista />}
-        <TrocarSenha />
+        {usuario?.login !== false && <TrocarSenha />}
         <Atualizacao />
       </div>
     </>

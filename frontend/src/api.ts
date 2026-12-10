@@ -33,7 +33,7 @@ export const api = {
   del: <T>(u: string) => req<T>("DELETE", u),
 };
 
-export type Usuario = { id: number; nome: string; email: string; admin: boolean; ativo: boolean };
+export type Usuario = { id: number; nome: string; email: string; admin: boolean; ativo: boolean; login?: boolean };
 export type Certificado = { id: number; descricao: string; titular: string; documento: string; validade: string };
 export type CnaeEmpresa = { codigo: string; formatado: string; descricao?: string | null; principal: boolean; situacao: string | null; anexo: string | null; fator_r: boolean };
 export type Empresa = {

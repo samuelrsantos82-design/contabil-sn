@@ -12,7 +12,8 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ .
 COPY --from=web /src/backend/app/static ./app/static
-ENV CONTABIL_HOST=0.0.0.0 CONTABIL_DATA_DIR=/data
+# Na nuvem o login fica sempre ligado
+ENV CONTABIL_HOST=0.0.0.0 CONTABIL_DATA_DIR=/data CONTABIL_LOGIN=true
 VOLUME /data
 EXPOSE 8765
 CMD ["python", "iniciar.py"]

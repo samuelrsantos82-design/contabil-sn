@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Ambiente das APIs do governo: "producao" ou "homologacao"
     ambiente: str = "producao"
     cookie_secure: bool = False
+    # Tela de login. Desligada por enquanto (o sistema abre direto como o
+    # administrador). Para religar: variável de ambiente CONTABIL_LOGIN=true.
+    login: bool = False
     token_horas: int = 12
 
     @property
