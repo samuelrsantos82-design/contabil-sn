@@ -140,7 +140,7 @@ export default function Esocial() {
                 {linhas.map((l) => (
                   <tr key={l.empresa_id}>
                     <td className="font-mono text-xs">{l.codigo ?? "—"}</td>
-                    <td><p className="max-w-80 truncate font-medium" title={l.razao_social}>{l.razao_social}</p>{l.fator_r && <p className="text-[11px] text-emerald-600">Fator R</p>}</td>
+                    <td><p className="max-w-80 truncate font-medium" title={l.razao_social}>{l.razao_social}</p>{l.fator_r && <p className="text-[11px] text-marca-600">Fator R</p>}</td>
                     <td className="whitespace-nowrap font-mono text-xs">{fmtCnpj(l.cnpj)}</td>
                     <td className="text-right">
                       <input className={`input ml-auto w-40 py-1 text-right ${l.folha === null ? "border-amber-300" : ""}`} type="number" step="0.01" min="0" placeholder="não informada"

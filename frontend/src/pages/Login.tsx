@@ -32,16 +32,16 @@ export default function Login({ onEntrar }: { onEntrar: (u: Usuario) => void }) 
 
   return (
     <div className="flex min-h-screen">
-      <div className="hidden flex-1 flex-col justify-between bg-gradient-to-br from-emerald-600 to-teal-800 p-12 text-white lg:flex">
+      <div className="hidden flex-1 flex-col justify-between bg-gradient-to-br from-marca-600 to-orange-600 p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 font-bold">SN</div>
           <span className="text-lg font-semibold">Contábil SN</span>
         </div>
         <div>
           <h1 className="text-4xl font-bold leading-tight">Notas e apuração do<br />Simples Nacional<br />em poucos cliques.</h1>
-          <p className="mt-4 max-w-md text-emerald-50/90">Importe NFS-e direto do Portal Nacional e calcule o DAS com o Integra Contador do SERPRO.</p>
+          <p className="mt-4 max-w-md text-marca-50/90">Importe NFS-e direto do Portal Nacional e calcule o DAS com o Integra Contador do SERPRO.</p>
         </div>
-        <p className="text-sm text-emerald-100/70">Seus dados ficam no seu computador.</p>
+        <p className="text-sm text-marca-100/70">Seus dados ficam no seu computador.</p>
       </div>
       <div className="flex flex-1 items-center justify-center p-8">
         <form onSubmit={enviar} className="w-full max-w-sm space-y-4">

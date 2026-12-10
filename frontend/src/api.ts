@@ -81,3 +81,11 @@ export async function baixar(url: string, nome: string) {
 
 export const rotuloAnexo = (c: { situacao: string | null; anexo: string | null; fator_r: boolean }) =>
   c.situacao === null ? "Não classificado" : c.situacao === "vedado" ? "Vedado" : c.fator_r ? "III ou V (Fator R)" : c.anexo ? `Anexo ${c.anexo}` : "—";
+
+/** Ordena por código (numérico quando possível), empresas sem código no fim, depois pela razão social. */
+export function compararCodigo(a: { codigo?: string | null; razao_social: string }, b: { codigo?: string | null; razao_social: string }) {
+  const ca = a.codigo?.trim() || "", cb = b.codigo?.trim() || "";
+  if (!ca !== !cb) return ca ? -1 : 1;
+  const r = ca.localeCompare(cb, "pt-BR", { numeric: true });
+  return r || a.razao_social.localeCompare(b.razao_social, "pt-BR");
+}

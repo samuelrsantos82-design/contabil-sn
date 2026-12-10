@@ -153,7 +153,7 @@ export default function Notas() {
             </div>
             {teste.tentativas.map((t, i) => (
               <div key={i} className="flex gap-3">
-                {t.ok ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <XCircle className={`h-5 w-5 shrink-0 ${t.conectou ? "text-amber-500" : "text-rose-500"}`} />}
+                {t.ok ? <CheckCircle2 className="h-5 w-5 shrink-0 text-marca-600" /> : <XCircle className={`h-5 w-5 shrink-0 ${t.conectou ? "text-amber-500" : "text-rose-500"}`} />}
                 <div>
                   <p className="font-medium">{t.modo}{t.tipo_consulta && <span className="font-normal text-slate-500"> · acesso por {t.tipo_consulta}</span>}</p>
                   <p className="text-slate-700">{t.mensagem}</p>
@@ -169,7 +169,7 @@ export default function Notas() {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
           {[["emitida", "Emitidas (receita)"], ["recebida", "Recebidas (tomadas)"]].map(([v, r]) => (
-            <button key={v} onClick={() => setTipo(v)} className={`rounded-md px-3 py-1.5 text-sm ${tipo === v ? "bg-emerald-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{r}</button>
+            <button key={v} onClick={() => setTipo(v)} className={`rounded-md px-3 py-1.5 text-sm ${tipo === v ? "bg-marca-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{r}</button>
           ))}
         </div>
         <div className="w-44"><select className="input" value={comp} onChange={(e) => setComp(e.target.value)}>
@@ -210,7 +210,7 @@ export default function Notas() {
                         </select>
                       </td>
                     )}
-                    <td><a href={`/api/notas/${n.id}/xml`} className="text-slate-400 hover:text-emerald-600" title="Baixar XML"><Download className="h-4 w-4" /></a></td>
+                    <td><a href={`/api/notas/${n.id}/xml`} className="text-slate-400 hover:text-marca-600" title="Baixar XML"><Download className="h-4 w-4" /></a></td>
                   </tr>
                 ))}
               </tbody>

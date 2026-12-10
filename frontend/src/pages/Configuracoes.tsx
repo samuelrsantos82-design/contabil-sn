@@ -123,10 +123,10 @@ function Atualizacao() {
         <div className="space-y-3 text-sm">
           <p>Versão instalada: <b>{info.versao_atual}</b></p>
           {info.disponivel ? (
-            <div className="rounded-lg bg-emerald-50 p-3">
-              <p className="font-medium text-emerald-800">Nova versão {info.versao_nova} disponível</p>
+            <div className="rounded-lg bg-marca-50 p-3">
+              <p className="font-medium text-marca-800">Nova versão {info.versao_nova} disponível</p>
               <a href={info.download} target="_blank" className="mt-2 inline-block"><Botao>Baixar e instalar</Botao></a>
-              <p className="mt-2 text-xs text-emerald-700">Seus dados são mantidos: basta executar o instalador.</p>
+              <p className="mt-2 text-xs text-marca-700">Seus dados são mantidos: basta executar o instalador.</p>
             </div>
           ) : <p className="text-slate-500">{info.motivo ?? "Você está na versão mais recente."}</p>}
         </div>
@@ -156,7 +156,7 @@ function Analista() {
       <div className="mb-4 space-y-2 text-sm text-slate-500">
         <p>O Analista classifica os CNAEs (anexo, Fator R e vedações) usando o Google Gemini, na <b>cota gratuita</b>. Para criar a chave:</p>
         <ol className="list-decimal space-y-0.5 pl-5">
-          <li>Abra o <a className="text-emerald-700 underline" href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a> e entre com sua conta Google</li>
+          <li>Abra o <a className="text-marca-700 underline" href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a> e entre com sua conta Google</li>
           <li>Clique em <b>Create API key</b> (ou "Criar chave de API")</li>
           <li>Copie a chave (começa com <code>AIza</code>) e cole abaixo</li>
         </ol>

@@ -2,13 +2,25 @@
 
 @theme {
   --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  /* Cores da marca: roxo (principal), laranja (destaque) e branco */
+  --color-marca-50: #f6f1ff;
+  --color-marca-100: #ede3ff;
+  --color-marca-200: #dccaff;
+  --color-marca-300: #c2a1fd;
+  --color-marca-400: #a172f7;
+  --color-marca-500: #8547ee;
+  --color-marca-600: #7330d9;
+  --color-marca-700: #6024b6;
+  --color-marca-800: #4f2194;
+  --color-marca-900: #3a1870;
+  --color-marca-950: #230b4a;
 }
 
-body { @apply text-slate-800 antialiased; }
-.input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100; }
+body { @apply bg-slate-50 text-slate-800 antialiased; }
+.input { @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-xs outline-none transition placeholder:text-slate-400 focus:border-marca-400 focus:ring-4 focus:ring-marca-100; }
 .label { @apply mb-1 block text-xs font-medium text-slate-600; }
 .tabela { @apply w-full text-sm; }
-.tabela th { @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
+.tabela th { @apply border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500; }
 .tabela th.text-right { @apply text-right; }
 .tabela td { @apply border-b border-slate-100 px-3 py-2; }
-.tabela tbody tr:hover { @apply bg-slate-50; }
+.tabela tbody tr:hover { @apply bg-marca-50/40; }

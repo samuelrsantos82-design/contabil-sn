@@ -106,14 +106,14 @@ export default function CnaePagina() {
       </>} />
 
       {status?.rodando && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-          <p className="flex items-center gap-2 text-sm font-medium text-emerald-800"><Bot className="h-4 w-4 animate-pulse" /> O Analista está classificando {status.total} CNAE(s)... {status.feitos} prontos</p>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-emerald-100"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} /></div>
+        <div className="mb-4 rounded-xl border border-marca-200 bg-marca-50 p-4">
+          <p className="flex items-center gap-2 text-sm font-medium text-marca-800"><Bot className="h-4 w-4 animate-pulse" /> O Analista está classificando {status.total} CNAE(s)... {status.feitos} prontos</p>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-marca-100"><div className="h-full bg-marca-500 transition-all" style={{ width: `${pct}%` }} /></div>
         </div>
       )}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        {[["Na base", dados?.base_total ?? 0, "text-slate-800"], ["Permitidos", r.permitido ?? 0, "text-emerald-700"], ["Vedados / ambíguos", (r.vedado ?? 0) + (r.ambiguo ?? 0), "text-rose-700"], ["Não classificados", r.pendente ?? 0, "text-amber-700"]].map(([t, v, c]) => (
+        {[["Na base", dados?.base_total ?? 0, "text-slate-800"], ["Permitidos", r.permitido ?? 0, "text-marca-700"], ["Vedados / ambíguos", (r.vedado ?? 0) + (r.ambiguo ?? 0), "text-rose-700"], ["Não classificados", r.pendente ?? 0, "text-amber-700"]].map(([t, v, c]) => (
           <div key={t as string} className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm"><p className="text-xs text-slate-500">{t}</p><p className={`text-xl font-bold ${c}`}>{v as number}</p></div>
         ))}
       </div>
@@ -126,7 +126,7 @@ export default function CnaePagina() {
           </div>
           <div className="flex flex-wrap gap-1">
             {FILTROS.map(([v, t]) => (
-              <button key={v} onClick={() => setFiltro(v)} className={`rounded-full px-3 py-1 text-xs ${filtro === v ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{t}</button>
+              <button key={v} onClick={() => setFiltro(v)} className={`rounded-full px-3 py-1 text-xs ${filtro === v ? "bg-marca-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{t}</button>
             ))}
           </div>
           {dados && <span className="ml-auto text-xs text-slate-400">{dados.total} resultado(s){dados.total > dados.itens.length ? `, mostrando ${dados.itens.length}` : ""}</span>}
@@ -141,7 +141,7 @@ export default function CnaePagina() {
               <tbody>
                 {dados?.itens.map((c) => (
                   <tr key={c.codigo} className={c.situacao === "vedado" ? "bg-rose-50/40" : ""}>
-                    <td className="whitespace-nowrap font-mono text-xs">{c.formatado}{c.empresas > 0 && <p className="font-sans text-[11px] text-emerald-600">{c.empresas} empresa(s)</p>}</td>
+                    <td className="whitespace-nowrap font-mono text-xs">{c.formatado}{c.empresas > 0 && <p className="font-sans text-[11px] text-marca-600">{c.empresas} empresa(s)</p>}</td>
                     <td className="max-w-md text-xs">{c.descricao}{c.observacao && <p className="mt-0.5 text-[11px] text-slate-400">{c.observacao}</p>}</td>
                     <td>
                       <select className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs" value={c.situacao ?? ""} onChange={(e) => salvar(c, { situacao: e.target.value || null })}>
@@ -165,7 +165,7 @@ export default function CnaePagina() {
                       )}
                     </td>
                     <td>{c.origem === "analista" ? <Selo cor="verde">Analista</Selo> : c.origem === "manual" ? <Selo cor="azul">Manual</Selo> : null}</td>
-                    <td><button title="Pedir ao Analista" disabled={status?.rodando} onClick={() => iniciarAnalista("codigos", [c.codigo])} className="text-slate-400 hover:text-emerald-600 disabled:opacity-30"><Sparkles className="h-4 w-4" /></button></td>
+                    <td><button title="Pedir ao Analista" disabled={status?.rodando} onClick={() => iniciarAnalista("codigos", [c.codigo])} className="text-slate-400 hover:text-marca-600 disabled:opacity-30"><Sparkles className="h-4 w-4" /></button></td>
                   </tr>
                 ))}
               </tbody>

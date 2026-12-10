@@ -137,3 +137,33 @@ def test_sem_login_entra_direto(client):
     assert client.get("/api/usuarios").status_code == 200  # é administrador
     # usuário já existente vira o usuário padrão
     assert client.get("/api/auth/eu").json()["id"] == eu["id"]
+
+
+def test_status_do_fluxo_no_painel(client):
+    from app import db as dbm
+    from app.models import Apuracao, Empresa
+    login(client)
+    a = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A", "codigo": "2"}).json()["id"]
+    b = client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "B", "codigo": "10"}).json()["id"]
+    client.post(f"/api/empresas/{a}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-10").encode(), "text/xml"))])
+    client.post(f"/api/empresas/{a}/apuracoes/2026-10")
+    # busca no portal sem certificado: fica registrado como erro na etapa Notas
+    assert client.post(f"/api/empresas/{b}/importar-nfse").status_code == 400
+    dbm.get_engine()
+    with dbm._Session() as s:
+        from datetime import datetime, timezone
+        s.get(Empresa, b).importacao_em = datetime(2026, 10, 5, tzinfo=timezone.utc)
+        ap = s.query(Apuracao).filter_by(empresa_id=a).one()
+        ap.erro_etapa, ap.erro_msg = "serpro", "SN-Entregar: erro"
+        s.commit()
+    r = client.get("/api/esteira", params={"competencia": "2026-10"}).json()
+    st = {c["empresa_id"]: c["status"] for c in r["cartoes"]}
+    assert [f["id"] for f in r["fluxo"]] == ["notas", "apuracao", "transmissao", "das"]
+    assert st[a]["notas"]["status"] == "concluido"
+    assert st[a]["apuracao"] == {"status": "erro", "detalhe": "SN-Entregar: erro"}
+    assert st[a]["transmissao"]["status"] == "aguardando"
+    assert st[b]["notas"]["status"] == "erro" and "certificado" in st[b]["notas"]["detalhe"]
+    # salvar de novo a prévia limpa o erro e volta para "em execução"
+    client.post(f"/api/empresas/{a}/apuracoes/2026-10")
+    r = client.get("/api/esteira", params={"competencia": "2026-10"}).json()
+    assert next(c for c in r["cartoes"] if c["empresa_id"] == a)["status"]["apuracao"]["status"] == "execucao"

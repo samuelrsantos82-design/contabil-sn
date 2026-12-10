@@ -1,4 +1,4 @@
-import { X, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { X, Loader2, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { createContext, ReactNode, useCallback, useContext, useState } from "react";
 
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -9,7 +9,7 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Botao({ variante = "primario", carregando, icone, children, className = "", ...p }: BtnProps) {
   const estilos = {
-    primario: "bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm",
+    primario: "bg-marca-600 text-white hover:bg-marca-700 shadow-sm shadow-marca-900/10",
     secundario: "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 shadow-sm",
     perigo: "bg-rose-600 text-white hover:bg-rose-700 shadow-sm",
     fantasma: "text-slate-600 hover:bg-slate-100",
@@ -28,7 +28,7 @@ export function Botao({ variante = "primario", carregando, icone, children, clas
 
 export function Cartao({ titulo, acoes, children, className = "" }: { titulo?: ReactNode; acoes?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>
+    <section className={`rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_1px_3px_rgba(16,24,40,0.06)] ${className}`}>
       {(titulo || acoes) && (
         <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
           <h2 className="font-semibold text-slate-800">{titulo}</h2>
@@ -79,7 +79,7 @@ export function Selo({ cor = "slate", children }: { cor?: "slate" | "verde" | "a
 export function Vazio({ icone, titulo, texto, acao }: { icone: ReactNode; titulo: string; texto?: string; acao?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center py-14 text-center">
-      <div className="mb-3 rounded-full bg-emerald-50 p-3 text-emerald-600">{icone}</div>
+      <div className="mb-3 rounded-full bg-marca-50 p-3 text-marca-600">{icone}</div>
       <p className="font-medium text-slate-700">{titulo}</p>
       {texto && <p className="mt-1 max-w-sm text-sm text-slate-500">{texto}</p>}
       {acao && <div className="mt-4">{acao}</div>}
@@ -118,10 +118,51 @@ export function Cabecalho({ titulo, subtitulo, acoes }: { titulo: string; subtit
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{titulo}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{titulo}</h1>
+        <span className="mt-2 block h-1 w-10 rounded-full bg-gradient-to-r from-orange-500 to-marca-600" />
         {subtitulo && <p className="mt-1 text-sm text-slate-500">{subtitulo}</p>}
       </div>
       <div className="flex flex-wrap gap-2">{acoes}</div>
     </div>
+  );
+}
+
+// ---- Paginação e ordenação de tabelas ----
+export function Paginacao({ pagina, total, porPagina, onPagina }: { pagina: number; total: number; porPagina: number; onPagina: (p: number) => void }) {
+  const paginas = Math.max(1, Math.ceil(total / porPagina));
+  if (total <= porPagina) return null;
+  const ini = (pagina - 1) * porPagina + 1;
+  const fim = Math.min(total, pagina * porPagina);
+  // janela de até 5 números em volta da página atual
+  const de = Math.max(1, Math.min(pagina - 2, paginas - 4));
+  const nums = Array.from({ length: Math.min(5, paginas) }, (_, i) => de + i);
+  const btn = "flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm transition disabled:opacity-40";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
+      <span>{ini}–{fim} de {total}</span>
+      <div className="flex items-center gap-1">
+        <button className={`${btn} hover:bg-slate-100`} disabled={pagina === 1} onClick={() => onPagina(pagina - 1)} title="Anterior"><ChevronLeft className="h-4 w-4" /></button>
+        {nums.map((n) => (
+          <button key={n} onClick={() => onPagina(n)} className={`${btn} ${n === pagina ? "bg-marca-600 font-semibold text-white shadow-sm" : "hover:bg-slate-100"}`}>{n}</button>
+        ))}
+        <button className={`${btn} hover:bg-slate-100`} disabled={pagina === paginas} onClick={() => onPagina(pagina + 1)} title="Próxima"><ChevronRight className="h-4 w-4" /></button>
+      </div>
+    </div>
+  );
+}
+
+export type Ordem<C extends string> = { campo: C; crescente: boolean };
+
+export function CabecalhoOrdenavel<C extends string>({ campo, ordem, onOrdem, children }: { campo: C; ordem: Ordem<C>; onOrdem: (o: Ordem<C>) => void; children: ReactNode }) {
+  const ativo = ordem.campo === campo;
+  const I = !ativo ? ArrowUpDown : ordem.crescente ? ArrowUp : ArrowDown;
+  return (
+    <th>
+      <button type="button" onClick={() => onOrdem({ campo, crescente: ativo ? !ordem.crescente : true })}
+        className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-marca-700 ${ativo ? "text-marca-700" : ""}`}
+        title={ativo ? (ordem.crescente ? "Crescente (clique para decrescente)" : "Decrescente (clique para crescente)") : "Ordenar"}>
+        {children}<I className="h-3.5 w-3.5" />
+      </button>
+    </th>
   );
 }

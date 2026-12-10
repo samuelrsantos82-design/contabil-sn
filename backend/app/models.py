@@ -63,6 +63,10 @@ class Empresa(Base):
     certificado_id: Mapped[int | None] = mapped_column(ForeignKey("certificados.id", ondelete="SET NULL"))
     ultimo_nsu: Mapped[int] = mapped_column(Integer, default=0)
     ultima_importacao: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última tentativa de busca no Portal Nacional: executando | ok | erro
+    importacao_status: Mapped[str | None] = mapped_column(String(12))
+    importacao_erro: Mapped[str | None] = mapped_column(Text)
+    importacao_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ativa: Mapped[bool] = mapped_column(Boolean, default=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
@@ -164,6 +168,9 @@ class Apuracao(Base):
     resposta_serpro: Mapped[str | None] = mapped_column(Text)
     numero_declaracao: Mapped[str | None] = mapped_column(String(40))
     das_gerado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Último erro do SERPRO nesta competência: etapa (serpro | transmitir | das) e mensagem
+    erro_etapa: Mapped[str | None] = mapped_column(String(12))
+    erro_msg: Mapped[str | None] = mapped_column(Text)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 

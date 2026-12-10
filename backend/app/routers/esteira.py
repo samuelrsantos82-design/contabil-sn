@@ -26,6 +26,55 @@ def vencimento_das(comp: date) -> date:
     return date(ano, mes, 20)
 
 
+ETAPAS_FLUXO = [("notas", "Notas"), ("apuracao", "Apuração"), ("transmissao", "Transmissão"), ("das", "DAS")]
+
+
+def _status_etapas(e: Empresa, a: Apuracao | None, n_notas: int, etapa: str, comp: date, fim: date,
+                   agora: datetime) -> dict:
+    """Status de cada parte do processo: aguardando | execucao | erro | concluido (+ detalhe)."""
+    from datetime import timedelta
+    st = {}
+    # Notas
+    tentou_no_periodo = e.importacao_em and utc(e.importacao_em).date() >= comp
+    if e.importacao_status == "executando" and e.importacao_em and agora - utc(e.importacao_em) < timedelta(minutes=10):
+        st["notas"] = ("execucao", "Buscando notas no Portal Nacional")
+    elif e.importacao_status == "erro" and tentou_no_periodo:
+        st["notas"] = ("erro", e.importacao_erro or "Erro na busca de notas")
+    elif n_notas or etapa != "aguardando":
+        mes_aberto = agora.date() < fim
+        st["notas"] = ("execucao", f"{n_notas} nota(s) até agora; a competência ainda não terminou") if mes_aberto \
+            else ("concluido", f"{n_notas} nota(s) importada(s)" if n_notas else "Consultado: sem NF no período")
+    else:
+        st["notas"] = ("aguardando", "Notas ainda não buscadas")
+    # Apuração, transmissão e DAS
+    erro = (a.erro_etapa, a.erro_msg) if a and a.erro_etapa else (None, None)
+    if erro[0] == "serpro":
+        st["apuracao"] = ("erro", erro[1])
+    elif not a:
+        st["apuracao"] = ("aguardando", "Apuração não salva")
+    elif a.situacao == "rascunho":
+        st["apuracao"] = ("execucao", "Prévia salva; falta conferir no SERPRO")
+    else:
+        st["apuracao"] = ("concluido", "Calculada no PGDAS-D")
+    if erro[0] == "transmitir":
+        st["transmissao"] = ("erro", erro[1])
+    elif a and a.situacao == "transmitida":
+        st["transmissao"] = ("concluido", "Declaração transmitida")
+    elif a and a.situacao == "calculada_serpro":
+        st["transmissao"] = ("execucao", "Pronta para transmitir")
+    else:
+        st["transmissao"] = ("aguardando", "Não transmitida")
+    if erro[0] == "das":
+        st["das"] = ("erro", erro[1])
+    elif a and a.das_gerado_em:
+        st["das"] = ("concluido", "DAS gerado")
+    elif a and a.situacao == "transmitida":
+        st["das"] = ("execucao", "Falta gerar o DAS")
+    else:
+        st["das"] = ("aguardando", "DAS não gerado")
+    return {k: {"status": v[0], "detalhe": v[1]} for k, v in st.items()}
+
+
 @router.get("")
 def esteira(competencia: str, db: Session = Depends(get_db)):
     try:
@@ -66,7 +115,9 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
             alertas.append("Certificado vencido")
         if not e.cnaes:
             alertas.append("Sem CNAE")
+        status = _status_etapas(e, a, notas.get(e.id, 0), etapa, comp, fim, agora)
         cartoes.append({
+            "status": status,
             "empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj, "etapa": etapa,
             "notas": notas.get(e.id, 0),
             "receita": str(a.receita_mes) if a else None,
@@ -81,6 +132,7 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
         "vencimento": venc.isoformat(),
         "dias_para_vencer": (venc - date.today()).days,
         "etapas": [{"id": i, "titulo": t} for i, t in ETAPAS],
+        "fluxo": [{"id": i, "titulo": t} for i, t in ETAPAS_FLUXO],
         "cartoes": cartoes,
     }
 

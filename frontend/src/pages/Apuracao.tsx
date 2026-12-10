@@ -159,10 +159,10 @@ export default function Apuracao() {
 
 function Indicador({ rotulo, valor, sub, destaque }: { rotulo: string; valor: string; sub?: string; destaque?: boolean }) {
   return (
-    <div className={`rounded-xl border p-5 shadow-sm ${destaque ? "border-emerald-200 bg-gradient-to-br from-emerald-600 to-teal-700 text-white" : "border-slate-200 bg-white"}`}>
-      <p className={`text-sm ${destaque ? "text-emerald-50" : "text-slate-500"}`}>{rotulo}</p>
+    <div className={`rounded-xl border p-5 shadow-sm ${destaque ? "border-marca-200 bg-gradient-to-br from-marca-600 to-orange-500 text-white" : "border-slate-200 bg-white"}`}>
+      <p className={`text-sm ${destaque ? "text-marca-50" : "text-slate-500"}`}>{rotulo}</p>
       <p className="mt-1 text-2xl font-bold tabular-nums">{valor}</p>
-      {sub && <p className={`mt-1 text-xs ${destaque ? "text-emerald-100" : "text-slate-400"}`}>{sub}</p>}
+      {sub && <p className={`mt-1 text-xs ${destaque ? "text-marca-100" : "text-slate-400"}`}>{sub}</p>}
     </div>
   );
 }
@@ -170,7 +170,7 @@ function Indicador({ rotulo, valor, sub, destaque }: { rotulo: string; valor: st
 function Etapa({ n, titulo, texto, children }: { n: number; titulo: string; texto: string; children: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-slate-100 p-3">
-      <p className="text-sm font-medium"><span className="mr-2 text-emerald-600">{n}.</span>{titulo}</p>
+      <p className="text-sm font-medium"><span className="mr-2 text-marca-600">{n}.</span>{titulo}</p>
       <p className="mb-2 mt-0.5 text-xs text-slate-500">{texto}</p>
       {children}
     </div>
@@ -214,7 +214,7 @@ function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: st
                 <thead><tr><th>Empresa</th><th className="text-right">Notas</th><th className="text-right">Receita do mês</th><th className="text-right">RBT12</th><th className="text-right">DAS estimado</th><th>Situação</th></tr></thead>
                 <tbody>
                   {linhas.map((l) => (
-                    <tr key={l.empresa_id} className="cursor-pointer hover:bg-emerald-50/50" onClick={() => abrir(l.empresa_id)}>
+                    <tr key={l.empresa_id} className="cursor-pointer hover:bg-marca-50/50" onClick={() => abrir(l.empresa_id)}>
                       <td><p className="max-w-72 truncate font-medium">{l.razao_social}</p><p className="font-mono text-xs text-slate-400">{l.codigo ? `${l.codigo} · ` : ""}{fmtCnpj(l.cnpj)}</p></td>
                       <td className="text-right tabular-nums">{l.quantidade_notas}</td>
                       <td className="text-right tabular-nums">{l.erro ? "—" : brl(l.receita_mes)}</td>
@@ -299,7 +299,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
               return (
                 <div key={m.competencia} className="relative flex h-full flex-1 items-end justify-center"
                   onMouseEnter={() => setFoco(i)} onMouseLeave={() => setFoco(null)}>
-                  <div className={`w-full max-w-10 rounded-t ${m.origem === "sem dados" ? "bg-slate-200" : foco === i ? "bg-emerald-700" : "bg-emerald-600"}`}
+                  <div className={`w-full max-w-10 rounded-t ${m.origem === "sem dados" ? "bg-slate-200" : foco === i ? "bg-marca-700" : "bg-marca-600"}`}
                     style={{ height: v > 0 ? `max(${(v / topo) * 100}%, 2px)` : "2px" }} />
                   {foco === i && (
                     <div className="pointer-events-none absolute bottom-full z-10 mb-2 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-lg">
@@ -325,7 +325,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
       )}
 
       <details className="mt-4" open>
-        <summary className="cursor-pointer text-sm font-medium text-emerald-700">Tabela do RBT12 e folha de salários mês a mês</summary>
+        <summary className="cursor-pointer text-sm font-medium text-marca-700">Tabela do RBT12 e folha de salários mês a mês</summary>
         {previa.exige_folha && faltando.length > 0 && (
           <p className="mt-3 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -345,7 +345,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
                 </tr>
               ))}
               <tr className="font-semibold"><td>Total (RBT12)</td><td className="text-right tabular-nums">{brl(rbt12)}</td>{fatorR && <td className="text-right tabular-nums">{brl(meses.reduce((s, m) => s + Number(folhas[m.competencia] || 0), 0))}</td>}<td></td></tr>
-              <tr className="bg-emerald-50/50">
+              <tr className="bg-marca-50/50">
                 <td><span className="capitalize">{fmtComp(comp)}</span> <span className="text-xs font-normal text-slate-500">(mês da apuração)</span></td>
                 <td className="text-right tabular-nums">{brl(previa.calculo.receita_mes)}</td>
                 <td className="text-right">{inputFolha(comp)}</td>

@@ -154,6 +154,7 @@ def salvar(eid: int, comp: str, db: Session = Depends(get_db)):
     a.receita_mes, a.rbt12, a.valor_das = res.receita_mes, res.rbt12, res.valor_das
     a.detalhes_json = json.dumps(res.como_dict(), ensure_ascii=False)
     a.situacao = "rascunho"
+    a.erro_etapa = a.erro_msg = None
     db.commit()
     return _publica(a)
 
@@ -195,6 +196,9 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     if exige_folha(e, det):
         faltam = [m.strftime("%m/%Y") for m, v in f13.items() if v is None]
         if faltam:
+            a.erro_etapa = "transmitir" if pedido.transmitir else "serpro"
+            a.erro_msg = "Falta informar a folha de salários de: " + ", ".join(faltam)
+            db.commit()
             raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
                                 + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
     folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None}
@@ -207,7 +211,10 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         if "folha de sal" in msg.lower():
             msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
                     "ou em Empresas > RBT12.")
+        a.erro_etapa, a.erro_msg = ("transmitir" if pedido.transmitir else "serpro"), msg
+        db.commit()
         raise HTTPException(502, msg)
+    a.erro_etapa = a.erro_msg = None
     a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
     if pedido.transmitir:
         # A receita declarada passa a valer no RBT12 dos meses seguintes
@@ -227,14 +234,18 @@ def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
     if not e:
         raise HTTPException(404, "Empresa não encontrada")
     pa = int(_mes(comp).strftime("%Y%m"))
+    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
     try:
         resp = cliente_integra(db).gerar_das(e.cnpj, pa)
     except ErroIntegra as ex:
+        if a:
+            a.erro_etapa, a.erro_msg = "das", str(ex)
+            db.commit()
         raise HTTPException(502, str(ex))
     dados = resp.get("dados")
-    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
     if a:
         a.das_gerado_em = datetime.now(timezone.utc)
+        a.erro_etapa = a.erro_msg = None
         db.commit()
     pdf = None
     if isinstance(dados, list) and dados:

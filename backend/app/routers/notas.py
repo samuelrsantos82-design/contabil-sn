@@ -71,15 +71,29 @@ def _certificado_busca(db: Session, e: Empresa):
 def importar_portal(eid: int, db: Session = Depends(get_db)):
     """Busca no Portal Nacional (ADN) todos os documentos novos desde o último NSU."""
     e = _empresa(db, eid)
-    cert = _certificado_busca(db, e)
+
+    def marca(status: str, erro: str | None = None):
+        e.importacao_status, e.importacao_erro = status, erro
+        e.importacao_em = datetime.now(timezone.utc)
+        db.commit()
+
+    try:
+        cert = _certificado_busca(db, e)
+    except HTTPException as ex:
+        marca("erro", ex.detail)
+        raise
+    marca("executando")
     try:
         docs, ultimo, _modo = baixar_com_certificado(
             decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode(), e.cnpj, e.ultimo_nsu,
             get_settings().ambiente, cert.documento)
     except ErroADN as ex:
+        marca("erro", str(ex))
         raise HTTPException(502, str(ex))
     except Exception as ex:  # noqa: BLE001 - mostramos a mensagem ao usuário
+        marca("erro", f"Não foi possível consultar o Portal Nacional: {ex}")
         raise HTTPException(502, f"Não foi possível consultar o Portal Nacional: {ex}")
+    e.importacao_status, e.importacao_erro = "ok", None
     resumo = {"nova": 0, "repetida": 0, "cancelada": 0, "ignorado": 0}
     for d in sorted(docs, key=lambda x: x.nsu):
         resumo[gravar_xml(db, e, d.xml, d.nsu)] += 1

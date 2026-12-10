@@ -1,8 +1,8 @@
-import { FormEvent, useRef, useState, useEffect } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Building2, CloudDownload, Download, FileSpreadsheet, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
-import { api, baixar, brl, CnaeEmpresa, Empresa, fmtCnpj, fmtComp, rotuloAnexo } from "../api";
+import { api, baixar, brl, CnaeEmpresa, compararCodigo, Empresa, fmtCnpj, fmtComp, rotuloAnexo } from "../api";
 import { useApp } from "../contexto";
-import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { Botao, Cabecalho, CabecalhoOrdenavel, Campo, Cartao, Modal, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
 
 type Form = {
   codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
@@ -19,7 +19,9 @@ export function SeloCnae({ c }: { c: { situacao: string | null; anexo: string | 
 }
 
 export default function Empresas() {
-  const { empresas, recarregarEmpresas, setEmpresaId } = useApp();
+  const { empresas, recarregarEmpresas, setEmpresaId, empresa: selecionada, todas } = useApp();
+  const [ordem, setOrdem] = useState<Ordem<"codigo" | "empresa">>({ campo: "codigo", crescente: true });
+  const [pagina, setPagina] = useState(1);
   const avisar = useAviso();
   const [form, setForm] = useState<Form | null>(null);
   const [editando, setEditando] = useState<number | null>(null);
@@ -108,7 +110,19 @@ export default function Empresas() {
 
   const termo = busca.trim().toLowerCase();
   const digitos = termo.replace(/\D/g, "");
-  const filtradas = empresas.filter((e) => !termo || `${e.codigo ?? ""} ${e.razao_social} ${e.nome_fantasia ?? ""}`.toLowerCase().includes(termo) || (digitos.length >= 3 && e.cnpj.includes(digitos)));
+  const filtradas = useMemo(() => {
+    const lista = empresas
+      .filter((e) => todas || !selecionada || e.id === selecionada.id)  // filtro de empresa do topo
+      .filter((e) => !termo || `${e.codigo ?? ""} ${e.razao_social} ${e.nome_fantasia ?? ""}`.toLowerCase().includes(termo) || (digitos.length >= 3 && e.cnpj.includes(digitos)));
+    lista.sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
+    if (!ordem.crescente) lista.reverse();
+    return lista;
+  }, [empresas, todas, selecionada, termo, digitos, ordem]);
+  const POR_PAGINA = 25;
+  const paginas = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
+  useEffect(() => { setPagina(1); }, [termo, ordem, todas, selecionada?.id]);
+  useEffect(() => { if (pagina > paginas) setPagina(paginas); }, [pagina, paginas]);
+  const visiveis = filtradas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   return (
     <>
@@ -124,15 +138,21 @@ export default function Empresas() {
           <Vazio icone={<Building2 />} titulo="Nenhuma empresa ainda" texto="Cadastre uma empresa ou importe uma planilha com Código e CNPJ: o resto é preenchido pela Receita." acao={<Botao onClick={() => abrir()}>Cadastrar empresa</Botao>} />
         ) : (
           <>
-            <div className="relative mb-4 w-80">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Buscar por código, nome ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <div className="relative w-80">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Buscar por código, nome ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
+              </div>
+              {!todas && selecionada && (
+                <span className="text-xs text-slate-500">Mostrando só a empresa escolhida no topo. Escolha "Todas as empresas" para ver a lista completa.</span>
+              )}
+              <span className="ml-auto text-sm text-slate-500">{filtradas.length} empresa(s)</span>
             </div>
             <div className="-mx-5 -mb-5 overflow-x-auto">
               <table className="tabela">
-                <thead><tr><th>Cód.</th><th>Empresa</th><th>CNPJ</th><th>CNAE principal</th><th>Anexo</th><th>Notas</th><th></th></tr></thead>
+                <thead><tr><CabecalhoOrdenavel campo="codigo" ordem={ordem} onOrdem={setOrdem}>Cód.</CabecalhoOrdenavel><CabecalhoOrdenavel campo="empresa" ordem={ordem} onOrdem={setOrdem}>Empresa</CabecalhoOrdenavel><th>CNPJ</th><th>CNAE principal</th><th>Anexo</th><th>Notas</th><th></th></tr></thead>
                 <tbody>
-                  {filtradas.map((e) => {
+                  {visiveis.map((e) => {
                     const p = e.cnaes?.find((c) => c.principal);
                     return (
                       <tr key={e.id}>
@@ -146,7 +166,7 @@ export default function Empresas() {
                         <td className="whitespace-nowrap text-right">
                           <Botao variante="fantasma" onClick={() => atualizarCnpj(e)} title="Atualizar dados pela Receita"><RefreshCw className="h-4 w-4" /></Botao>
                           <Botao variante="fantasma" onClick={() => setHistorico(e)}
-                            className={(e.rbt12_meses ?? 0) >= 12 ? "text-emerald-600! font-semibold" : (e.rbt12_meses ?? 0) > 0 ? "text-amber-600! font-semibold" : ""}
+                            className={(e.rbt12_meses ?? 0) >= 12 ? "text-marca-600! font-semibold" : (e.rbt12_meses ?? 0) > 0 ? "text-amber-600! font-semibold" : ""}
                             title={(e.rbt12_meses ?? 0) > 0 ? `Receitas anteriores: ${e.rbt12_meses} de 13 meses preenchidos` : "Receitas anteriores: nada preenchido"}>RBT12</Botao>
                           <Botao variante="fantasma" onClick={() => abrir(e)}><Pencil className="h-4 w-4" /></Botao>
                           <Botao variante="fantasma" onClick={() => remover(e)}><Trash2 className="h-4 w-4 text-rose-500" /></Botao>
@@ -156,6 +176,7 @@ export default function Empresas() {
                   })}
                 </tbody>
               </table>
+              <Paginacao pagina={pagina} total={filtradas.length} porPagina={POR_PAGINA} onPagina={setPagina} />
             </div>
           </>
         )}
