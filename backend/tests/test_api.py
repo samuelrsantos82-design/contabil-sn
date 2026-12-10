@@ -8,10 +8,10 @@ def login(client):
 
 
 def test_fluxo_completo(client):
-    assert client.get("/api/auth/estado").json() == {"precisa_configurar": True}
+    assert client.get("/api/auth/estado").json() == {"precisa_configurar": True, "login": True}
     assert client.get("/api/empresas").status_code == 401
     login(client)
-    assert client.get("/api/auth/estado").json() == {"precisa_configurar": False}
+    assert client.get("/api/auth/estado").json() == {"precisa_configurar": False, "login": True}
 
     r = client.post("/api/certificados", files={"arquivo": ("c.pfx", gera_pfx(), "application/x-pkcs12")},
                     data={"senha": "1234"})
@@ -123,3 +123,17 @@ def test_historico_parcial_e_folha_obrigatoria(client):
     client.post(f"/api/empresas/{eid}/apuracoes/2026-10")
     r = client.post(f"/api/empresas/{eid}/apuracoes/2026-10/serpro", json={"transmitir": False})
     assert r.status_code == 400 and "folha" in r.json()["detail"] and "10/2025" in r.json()["detail"]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("client", ["false"], indirect=True)
+def test_sem_login_entra_direto(client):
+    assert client.get("/api/auth/estado").json() == {"precisa_configurar": False, "login": False}
+    eu = client.get("/api/auth/eu").json()
+    assert eu["admin"] is True and eu["login"] is False
+    assert client.get("/api/empresas").status_code == 200
+    assert client.get("/api/usuarios").status_code == 200  # é administrador
+    # usuário já existente vira o usuário padrão
+    assert client.get("/api/auth/eu").json()["id"] == eu["id"]

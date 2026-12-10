@@ -61,7 +61,7 @@ export default function Layout() {
           <p className="truncate text-xs text-slate-400">{usuario?.email}</p>
           <div className="mt-3 flex items-center justify-between">
             <span className="text-xs text-slate-500">v{versao}</span>
-            <button onClick={sair} className="flex items-center gap-1 text-xs text-slate-400 hover:text-white"><LogOut className="h-3.5 w-3.5" /> Sair</button>
+            {usuario?.login !== false && <button onClick={sair} className="flex items-center gap-1 text-xs text-slate-400 hover:text-white"><LogOut className="h-3.5 w-3.5" /> Sair</button>}
           </div>
         </div>
       </aside>

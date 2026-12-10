@@ -36,8 +36,10 @@ def _set_cookie(resp: Response, u: Usuario):
 @router.get("/estado")
 def estado(db: Session = Depends(get_db)):
     """Diz se já existe algum usuário (senão, a tela inicial é de primeiro cadastro)."""
+    if not get_settings().login:
+        return {"precisa_configurar": False, "login": False}
     total = db.scalar(select(func.count(Usuario.id)))
-    return {"precisa_configurar": total == 0}
+    return {"precisa_configurar": total == 0, "login": True}
 
 
 @router.post("/primeiro-acesso")
@@ -68,7 +70,7 @@ def logout(resp: Response):
 
 @router.get("/eu")
 def eu(u: Usuario = Depends(usuario_atual)):
-    return _publico(u)
+    return {**_publico(u), "login": get_settings().login}
 
 
 class TrocaSenha(BaseModel):
