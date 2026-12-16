@@ -15,6 +15,9 @@ import CnaePagina from "./pages/Cnae";
 import Usuarios from "./pages/Usuarios";
 import Configuracoes from "./pages/Configuracoes";
 import Esocial from "./pages/Esocial";
+import Alertas from "./pages/Alertas";
+import Relatorio from "./pages/Relatorio";
+import FatorR from "./pages/FatorR";
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -44,6 +47,9 @@ export default function App() {
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
                 <Route path="esocial" element={<Esocial />} />
+                <Route path="alertas" element={<Alertas />} />
+                <Route path="relatorio" element={<Relatorio />} />
+                <Route path="fator-r" element={<FatorR />} />
                 <Route path="cnae" element={<CnaePagina />} />
                 <Route path="certificados" element={<Certificados />} />
                 {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}

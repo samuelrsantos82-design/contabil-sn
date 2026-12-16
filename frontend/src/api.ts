@@ -89,3 +89,14 @@ export function compararCodigo(a: { codigo?: string | null; razao_social: string
   const r = ca.localeCompare(cb, "pt-BR", { numeric: true });
   return r || a.razao_social.localeCompare(b.razao_social, "pt-BR");
 }
+
+export type Gravidade = "alta" | "media" | "baixa";
+export type Alerta = {
+  empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; gravidade: Gravidade;
+  categoria: string; titulo: string; detalhe: string; destino: string;
+};
+export type ResumoAlertas = { competencia: string; resumo: Record<Gravidade, number>; empresas: number; alertas: Alerta[] };
+
+/** Formata percentual com vírgula (ex.: 12,34%). */
+export const pct = (v: string | number | null | undefined, casas = 2) =>
+  v === null || v === undefined ? "—" : `${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas })}%`;

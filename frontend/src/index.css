@@ -1,7 +1,8 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 
 @theme {
-  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
   /* Cores da marca: roxo (principal), laranja (destaque) e branco */
   --color-marca-50: #f6f1ff;
   --color-marca-100: #ede3ff;
@@ -16,7 +17,25 @@
   --color-marca-950: #230b4a;
 }
 
-body { @apply bg-slate-50 text-slate-800 antialiased; }
+body {
+  @apply bg-[#f6f6fb] text-slate-800 antialiased;
+  font-feature-settings: "cv11", "ss01";
+  /* brilho suave no topo da página */
+  background-image: radial-gradient(1200px 420px at 70% -120px, color-mix(in oklab, var(--color-marca-200) 45%, transparent), transparent 70%);
+  background-repeat: no-repeat;
+}
+::selection { @apply bg-marca-200 text-marca-950; }
+* { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+@keyframes surgir { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.surgir { animation: surgir .35s ease-out both; }
+@media print {
+  body { background: #fff !important; }
+  .nao-imprimir { display: none !important; }
+  .so-imprimir { display: block !important; }
+  .quebra-antes { break-before: page; }
+  section { break-inside: avoid; box-shadow: none !important; }
+}
+.so-imprimir { display: none; }
 .input { @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-xs outline-none transition placeholder:text-slate-400 focus:border-marca-400 focus:ring-4 focus:ring-marca-100; }
 .label { @apply mb-1 block text-xs font-medium text-slate-600; }
 .tabela { @apply w-full text-sm; }
