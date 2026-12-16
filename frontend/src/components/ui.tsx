@@ -1,5 +1,5 @@
-import { X, Loader2, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
-import { createContext, ReactNode, useCallback, useContext, useState } from "react";
+import { X, Loader2, CheckCircle2, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variante?: "primario" | "secundario" | "perigo" | "fantasma";
@@ -209,5 +209,43 @@ export function CabecalhoOrdenavel<C extends string>({ campo, ordem, onOrdem, ch
         {children}<I className="h-3.5 w-3.5" />
       </button>
     </th>
+  );
+}
+
+// ---- Menu suspenso de ações ----
+export type ItemMenu = { rotulo: string; icone?: ReactNode; onClick: () => void; desativado?: boolean; dica?: string; perigo?: boolean; separador?: boolean };
+
+export function MenuAcoes({ rotulo, icone, itens, variante = "secundario", carregando }: { rotulo: string; icone?: ReactNode; itens: ItemMenu[]; variante?: "primario" | "secundario"; carregando?: boolean }) {
+  const [aberto, setAberto] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setAberto(false); };
+    document.addEventListener("mousedown", fora);
+    return () => document.removeEventListener("mousedown", fora);
+  }, [aberto]);
+  return (
+    <div ref={ref} className="relative">
+      <Botao variante={variante} icone={icone} carregando={carregando} onClick={() => setAberto((a) => !a)}>
+        {rotulo}<ChevronDown className={`h-4 w-4 transition ${aberto ? "rotate-180" : ""}`} />
+      </Botao>
+      {aberto && (
+        <div className="surgir absolute right-0 top-full z-40 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl shadow-slate-900/10">
+          {itens.map((it, i) => (
+            <div key={i}>
+              {it.separador && <div className="my-1 border-t border-slate-100" />}
+              <button disabled={it.desativado} onClick={() => { setAberto(false); it.onClick(); }}
+                className={`flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${it.perigo ? "text-rose-700 hover:bg-rose-50" : "text-slate-700 hover:bg-slate-50"}`}>
+                <span className={`mt-0.5 [&>svg]:h-4 [&>svg]:w-4 ${it.perigo ? "text-rose-500" : "text-slate-400"}`}>{it.icone}</span>
+                <span className="min-w-0">
+                  <span className="block font-medium">{it.rotulo}</span>
+                  {it.dica && <span className="block text-xs text-slate-400">{it.dica}</span>}
+                </span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

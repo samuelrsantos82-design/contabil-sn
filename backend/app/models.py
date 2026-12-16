@@ -171,6 +171,11 @@ class Apuracao(Base):
     # Último erro do SERPRO nesta competência: etapa (serpro | transmitir | das) e mensagem
     erro_etapa: Mapped[str | None] = mapped_column(String(12))
     erro_msg: Mapped[str | None] = mapped_column(Text)
+    # Fechada: valores e notas congelados (não recalcula até reabrir)
+    fechada: Mapped[bool] = mapped_column(Boolean, default=False)
+    fechada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # O usuário deu ciência da quebra de sequência de notas desta competência
+    ciencia_quebra: Mapped[bool] = mapped_column(Boolean, default=False)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 

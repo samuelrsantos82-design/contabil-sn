@@ -2,6 +2,7 @@
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -157,5 +158,35 @@ def apuracoes(competencia: str, db: Session = Depends(get_db)):
             calc = {"receita_mes": None, "rbt12": None, "valor_das": None, "quantidade_notas": 0, "erro": str(ex)}
         linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
                        **calc, "situacao": a.situacao if a else None,
-                       "das_gerado": bool(a and a.das_gerado_em)})
+                       "das_gerado": bool(a and a.das_gerado_em), "fechada": bool(a and a.fechada),
+                       "valor_salvo": str(a.valor_das) if a else None})
     return linhas
+
+
+class Lote(BaseModel):
+    competencia: str
+    empresas: list[int]
+    operacao: str  # salvar | fechar | reabrir
+
+
+@router.post("/apuracoes/lote")
+def apuracoes_lote(pedido: Lote, db: Session = Depends(get_db)):
+    """Executa a mesma operação na apuração de várias empresas."""
+    from .apuracao import fechar, reabrir, salvar
+    acoes = {"salvar": salvar, "fechar": fechar, "reabrir": reabrir}
+    if pedido.operacao not in acoes:
+        raise HTTPException(400, "Operação inválida")
+    resultados = []
+    for eid in pedido.empresas:
+        e = db.get(Empresa, eid)
+        try:
+            acoes[pedido.operacao](eid, pedido.competencia, db)
+            resultados.append({"empresa_id": eid, "ok": True, "mensagem": "OK"})
+        except HTTPException as ex:
+            db.rollback()
+            resultados.append({"empresa_id": eid, "ok": False, "mensagem": ex.detail})
+        except Exception as ex:  # noqa: BLE001
+            db.rollback()
+            resultados.append({"empresa_id": eid, "ok": False, "mensagem": str(ex)})
+        resultados[-1]["razao_social"] = e.razao_social if e else "?"
+    return {"ok": sum(r["ok"] for r in resultados), "erro": sum(not r["ok"] for r in resultados), "resultados": resultados}

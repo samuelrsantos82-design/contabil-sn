@@ -351,3 +351,141 @@ def fator_r(eid: int, competencia: str, folha_extra: float = 0, receita_mes: flo
                       "folha_extra": str(extra)},
         "projecao": projecao,
     }
+
+
+# ---- Painel de auditoria da apuração ----
+def _item(id_, titulo, status, detalhe, acao=None):
+    return {"id": id_, "titulo": titulo, "status": status, "detalhe": detalhe, "acao": acao}
+
+
+def quebras_da_competencia(db: Session, e: Empresa, comp: date) -> list[tuple[int, int]]:
+    notas = list(db.scalars(select(NotaFiscal).where(
+        NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida", NotaFiscal.cancelada.is_(False))))
+    return _quebras(notas, comp, _proximo(comp))
+
+
+def auditoria(db: Session, e: Empresa, comp: date, res, folha12: D, a: Apuracao | None) -> list[dict]:
+    """Verificações da competência, cada uma com status ok | atencao | erro."""
+    agora = datetime.now(timezone.utc)
+    fim = _proximo(comp)
+    itens = []
+
+    # 1. Certificado
+    cfg = db.scalar(select(ConfigIntegra))
+    cert = e.certificado or (cfg.certificado if cfg else None)
+    if not cert:
+        itens.append(_item("certificado", "Certificado", "erro", "Nenhum certificado da empresa ou do escritório.", "/certificados"))
+    else:
+        dias = (utc(cert.validade) - agora).days
+        st = "erro" if dias < 0 else "atencao" if dias <= 30 else "ok"
+        txt = f"venceu há {-dias} dia(s)" if dias < 0 else f"válido até {utc(cert.validade):%d/%m/%Y} ({dias} dia(s))"
+        itens.append(_item("certificado", "Certificado", st, f"{cert.titular}: {txt}.", None if st == "ok" else "/certificados"))
+
+    # 2. Faturamento (limites)
+    rbt12 = res.rbt12
+    if rbt12 > LIMITE:
+        itens.append(_item("faturamento", "Faturamento", "erro", f"RBT12 de {_brl(rbt12)} acima do limite de R$ 4,8 milhões."))
+    elif rbt12 > SUBLIMITE:
+        itens.append(_item("faturamento", "Faturamento", "erro", f"RBT12 de {_brl(rbt12)} acima do sublimite: ISS fora do DAS."))
+    elif rbt12 > SUBLIMITE * D("0.8"):
+        itens.append(_item("faturamento", "Faturamento", "atencao", f"RBT12 de {_brl(rbt12)} = {_pct(rbt12 / SUBLIMITE * 100)} do sublimite."))
+    else:
+        itens.append(_item("faturamento", "Faturamento", "ok", f"RBT12 de {_brl(rbt12)} dentro dos limites."))
+
+    # 3. CNAE
+    piores = []
+    for c in e.cnaes:
+        cl = db.get(Cnae, c.codigo)
+        if cl and cl.situacao == "vedado":
+            piores.append(("erro", f"{c.codigo} é impeditivo ao Simples."))
+        elif cl and cl.situacao == "ambiguo":
+            piores.append(("atencao", f"{c.codigo} é ambíguo (permitido e vedado)."))
+    if not e.cnaes:
+        itens.append(_item("cnae", "CNAE", "atencao", "Empresa sem CNAE cadastrado.", "/empresas"))
+    elif piores:
+        st = "erro" if any(p[0] == "erro" for p in piores) else "atencao"
+        itens.append(_item("cnae", "CNAE", st, " ".join(p[1] for p in piores), "/cnae"))
+    else:
+        itens.append(_item("cnae", "CNAE", "ok", f"{len(e.cnaes)} CNAE(s) permitidos no Simples."))
+
+    # 4. Inconsistências de notas
+    do_mes = list(db.scalars(select(NotaFiscal).where(
+        NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida",
+        NotaFiscal.competencia >= comp, NotaFiscal.competencia < fim)))
+    canceladas = [n for n in do_mes if n.cancelada]
+    sem_tomador = [n for n in do_mes if not n.cancelada and not n.tomador_doc]
+    zeradas = [n for n in do_mes if not n.cancelada and not n.valor_servico]
+    partes = []
+    if canceladas:
+        partes.append(f"{len(canceladas)} cancelada(s), fora do cálculo")
+    if sem_tomador:
+        partes.append(f"{len(sem_tomador)} sem CPF/CNPJ do tomador")
+    if zeradas:
+        partes.append(f"{len(zeradas)} com valor zero")
+    itens.append(_item("notas", "Inconsistências de notas", "atencao" if (sem_tomador or zeradas) else "ok",
+                       ("; ".join(partes) + ".") if partes else f"{len(do_mes)} nota(s) sem inconsistências.",
+                       "/notas" if partes else None))
+
+    # 5. Quebra de sequência
+    faltam = quebras_da_competencia(db, e, comp)
+    if faltam:
+        faixas = ", ".join(str(x) if x == y else f"{x} a {y}" for x, y in faltam[:6])
+        ciente = bool(a and a.ciencia_quebra)
+        itens.append(_item("quebra", "Quebra de sequência", "atencao" if ciente else "erro",
+                           f"Faltam as notas {faixas}." + (" Ciência registrada." if ciente else
+                                                           " Dê ciência ou importe as notas antes de transmitir."),
+                           "ciencia" if not ciente else None))
+    else:
+        itens.append(_item("quebra", "Quebra de sequência", "ok", "Numeração das notas em sequência."))
+
+    # 6. Guia DAS vencida
+    venc = vencimento_das(comp)
+    dias = (venc - agora.date()).days
+    if a and a.das_gerado_em:
+        itens.append(_item("vencimento", "Guia DAS", "ok", f"DAS gerado. Vencimento {venc:%d/%m/%Y}."))
+    elif dias < 0:
+        itens.append(_item("vencimento", "Guia DAS vencida", "erro", f"Venceu em {venc:%d/%m/%Y}: a guia terá multa e juros."))
+    elif dias <= 5:
+        itens.append(_item("vencimento", "Guia DAS", "atencao", f"Vence em {dias} dia(s) ({venc:%d/%m/%Y})."))
+    else:
+        itens.append(_item("vencimento", "Guia DAS", "ok", f"Vence em {venc:%d/%m/%Y} ({dias} dia(s))."))
+
+    # 7. Distorção de alíquota
+    ant = _anterior(comp)
+    a1 = _aliquota(res.valor_das, res.receita_mes)
+    try:
+        res_ant, qtd_ant, _ = dados_apuracao(db, e, ant)
+        a0 = _aliquota(res_ant.valor_das, res_ant.receita_mes) if qtd_ant else None
+    except Exception:  # noqa: BLE001
+        a0 = None
+    if a1 is None or a0 is None:
+        itens.append(_item("aliquota", "Distorção de alíquota", "ok", "Sem mês anterior para comparar."))
+    elif abs(a1 - a0) >= D("0.5"):
+        itens.append(_item("aliquota", "Distorção de alíquota", "atencao",
+                           f"{_pct(a0)} no mês anterior → {_pct(a1)} agora ({'+' if a1 > a0 else ''}{_pct(a1 - a0)})."))
+    else:
+        itens.append(_item("aliquota", "Distorção de alíquota", "ok", f"{_pct(a0)} → {_pct(a1)}: variação normal."))
+
+    # 8. Fator R
+    if e.fator_r:
+        razao = folha12 / rbt12 * 100 if rbt12 else D(0)
+        meses = meses_rbt12(db, e, comp)
+        sem_folha = sum(1 for m in meses if m["folha"] is None and m["receita"])
+        if sem_folha:
+            itens.append(_item("fator_r", "Fator R", "erro", f"Faltam {sem_folha} mês(es) de folha: o Fator R ({_pct(razao)}) pode estar errado.", "/esocial"))
+        elif razao < 28:
+            itens.append(_item("fator_r", "Fator R", "atencao", f"{_pct(razao)}: tributa no Anexo V.", "/fator-r"))
+        elif razao < 31:
+            itens.append(_item("fator_r", "Fator R", "atencao", f"{_pct(razao)}: Anexo III, mas perto do limite de 28%.", "/fator-r"))
+        else:
+            itens.append(_item("fator_r", "Fator R", "ok", f"{_pct(razao)}: Anexo III."))
+
+    # 9. ISS retido
+    retidas = [n for n in do_mes if not n.cancelada and n.iss_retido]
+    if retidas:
+        v = sum((n.valor_servico for n in retidas), D(0))
+        itens.append(_item("iss_retido", "ISS retido", "ok",
+                           f"{len(retidas)} nota(s) com ISS retido ({_brl(v)}): ISS fora do DAS nessa receita."))
+    else:
+        itens.append(_item("iss_retido", "ISS retido", "ok", "Nenhuma retenção de ISS no mês."))
+    return itens
