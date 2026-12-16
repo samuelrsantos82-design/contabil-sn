@@ -7,6 +7,10 @@ Sistema para escritórios contábeis que atendem empresas do **Simples Nacional*
 - **Apuração do Simples Nacional**: prévia calculada no sistema (RBT12, faixa, alíquota efetiva, repartição dos tributos, ISS retido, Fator R) e cálculo/transmissão oficial do **PGDAS-D** e geração do **DAS** via **Integra Contador (SERPRO)**.
 - **Empresas**: cadastro com Código e CNPJ; razão social, início de atividades, endereço e CNAEs são preenchidos pela base pública da Receita ([OpenCNPJ](https://opencnpj.org)). Importação e exportação em Excel (a importação exige só Código e CNPJ).
 - **CNAE**: base oficial de subclasses do IBGE com a classificação para o Simples (permitido, vedado ou ambíguo; anexo; Fator R). O botão **Analista** sugere a classificação com IA (Google Gemini, cota gratuita) e tudo pode ser alterado à mão. O anexo padrão de cada empresa segue o CNAE principal, a menos que seja fixado manualmente.
+- **Central de alertas**: avisos antecipados por competência, com gravidade (crítico, atenção, informativo): DAS perto do vencimento sem guia, RBT12 perto ou acima do sublimite e do limite, Fator R perto de 28%, folha não informada, CNAE impeditivo ou ambíguo, quebra de sequência de NFS-e, certificado vencido ou vencendo, erro na busca de notas e variação da alíquota efetiva.
+- **Relatório analítico** por empresa (12 meses): evolução da receita e do DAS, alíquota efetiva mês a mês, distribuição por tributo, principais tomadores, entradas x saídas e mapa de calor de emissão de notas. Imprime em PDF.
+- **Simulador do Fator R**: compara o DAS no Anexo III e no V, mostra quanto de folha falta para chegar a 28% e projeta os próximos 12 meses conforme o aumento de folha e a receita simulados.
+- Busca rápida (**Ctrl+K**) de telas e empresas e seletor de empresa com busca.
 - Cadastro de usuários (administrador e operador) e certificados (guardados criptografados). As NFS-e são buscadas com o certificado do escritório (procuração) ou, se cadastrado, com o da própria empresa.
 
 ## Como usar no dia a dia (Windows)
