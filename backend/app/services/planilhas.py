@@ -208,3 +208,105 @@ def ler_folha(conteudo: bytes) -> list[dict]:
                 saida.append({"linha": n, "codigo": str(cod).strip(), "valor": valor, "erro": None})
             return saida
     raise ValueError("Não encontrei as colunas Código e Valor da folha. Use o modelo disponível no sistema.")
+
+
+# ---- Relatório de conferência da apuração ----
+ROXO = PatternFill("solid", fgColor="6024B6")
+NEGRITO = Font(bold=True)
+MOEDA = '#,##0.00'
+TRIBUTOS = ["IRPJ", "CSLL", "COFINS", "PIS", "CPP", "ICMS", "IPI", "ISS"]
+STATUS = {"ok": "OK", "atencao": "Atenção", "erro": "Erro"}
+
+
+def _titulo(ws, colunas, larguras):
+    ws.append(colunas)
+    for i, _ in enumerate(colunas, 1):
+        cel = ws.cell(row=ws.max_row, column=i)
+        cel.fill, cel.font = ROXO, BRANCO
+        ws.column_dimensions[get_column_letter(i)].width = larguras.get(i, 16)
+
+
+def conferencia_apuracao(empresa, comp, calculo: dict, notas: list, auditoria: list, rba: str, anexo_base: str) -> bytes:
+    """Planilha com o resumo da apuração, a tributação nota a nota, as notas fora do
+    cálculo e o painel de auditoria."""
+    from decimal import Decimal as D
+    wb = Workbook()
+
+    # Resumo
+    ws = wb.active
+    ws.title = "Resumo"
+    ws.append(["Relatório de conferência da apuração do Simples Nacional"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"{empresa.razao_social} · CNPJ {empresa.cnpj} · competência {comp:%m/%Y}"])
+    ws.append([])
+    for rot, v in [("Receita bruta do mês", calculo["receita_mes"]), ("RBT12", calculo["rbt12"]), ("RBA (ano)", rba),
+                   ("Valor do DAS", calculo["valor_das"])]:
+        ws.append([rot, float(v)])
+        ws.cell(row=ws.max_row, column=2).number_format = MOEDA
+    rec = D(calculo["receita_mes"])
+    ws.append(["% do DAS sobre a receita", float(D(calculo["valor_das"]) / rec * 100) if rec else 0])
+    ws.cell(row=ws.max_row, column=2).number_format = '0.00"%"'
+    ws.append([])
+    _titulo(ws, ["Anexo", "ISS retido", "Faixa", "Receita", "Alíquota efetiva (%)", *TRIBUTOS, "DAS"],
+            {1: 10, 2: 11, 3: 8, 4: 16, 5: 18})
+    for p in calculo.get("parcelas", []):
+        trib = p.get("tributos", {})
+        ws.append([p["anexo"], "Sim" if p["iss_retido"] else "Não", p["faixa"], float(p["receita"]),
+                   float(p["aliquota_efetiva"]), *[float(trib.get(t, 0)) for t in TRIBUTOS], float(p["valor"])])
+        for c in range(4, 15):
+            if c != 5:
+                ws.cell(row=ws.max_row, column=c).number_format = MOEDA
+    for i in range(6, 15):
+        ws.column_dimensions[get_column_letter(i)].width = 12
+    ws.column_dimensions["A"].width = 28
+
+    # Notas apuradas, com o rateio dos tributos de cada parcela
+    wn = wb.create_sheet("Notas apuradas")
+    _titulo(wn, ["Número", "Emissão", "Competência", "Tomador", "CPF/CNPJ tomador", "Cód. serviço", "Anexo",
+                 "ISS retido", "Valor do serviço", "Alíquota efetiva (%)", *TRIBUTOS, "DAS da nota"],
+            {1: 10, 2: 12, 3: 12, 4: 36, 5: 18, 6: 12, 7: 8, 8: 10, 9: 16, 10: 16})
+    parcelas = {(p["anexo"], bool(p["iss_retido"])): p for p in calculo.get("parcelas", [])}
+    totais = [D(0)] * (len(TRIBUTOS) + 2)
+    for n in notas:
+        if n.cancelada:
+            continue
+        anexo = n.anexo or anexo_base
+        p = parcelas.get((anexo, bool(n.iss_retido)))
+        prop = (n.valor_servico / D(p["receita"])) if p and D(p["receita"]) else D(0)
+        trib = [(D(str(p["tributos"].get(t, 0))) * prop).quantize(D("0.01")) if p else D(0) for t in TRIBUTOS]
+        das = sum(trib, D(0))
+        wn.append([n.numero, n.data_emissao.strftime("%d/%m/%Y") if n.data_emissao else "",
+                   n.competencia.strftime("%m/%Y") if n.competencia else "", n.tomador_nome, n.tomador_doc,
+                   n.codigo_servico, anexo, "Sim" if n.iss_retido else "Não", float(n.valor_servico),
+                   float(p["aliquota_efetiva"]) if p else 0, *[float(t) for t in trib], float(das)])
+        for c in [9, *range(11, 20)]:
+            wn.cell(row=wn.max_row, column=c).number_format = MOEDA
+        totais[0] += n.valor_servico
+        for i, t in enumerate(trib):
+            totais[i + 1] += t
+        totais[-1] += das
+    wn.append(["Total", "", "", "", "", "", "", "", float(totais[0]), "", *[float(t) for t in totais[1:-1]], float(totais[-1])])
+    for c in range(1, 20):
+        wn.cell(row=wn.max_row, column=c).font = NEGRITO
+        if c in [9, *range(11, 20)]:
+            wn.cell(row=wn.max_row, column=c).number_format = MOEDA
+    wn.freeze_panes = "A2"
+
+    # Notas fora do cálculo
+    wc = wb.create_sheet("Notas não apuradas")
+    _titulo(wc, ["Número", "Emissão", "Tomador", "Valor", "Motivo"], {1: 10, 2: 12, 3: 36, 4: 16, 5: 30})
+    for n in notas:
+        if n.cancelada:
+            wc.append([n.numero, n.data_emissao.strftime("%d/%m/%Y") if n.data_emissao else "", n.tomador_nome,
+                       float(n.valor_servico), "Nota cancelada"])
+            wc.cell(row=wc.max_row, column=4).number_format = MOEDA
+
+    # Auditoria
+    wa = wb.create_sheet("Auditoria")
+    _titulo(wa, ["Verificação", "Situação", "Detalhe"], {1: 26, 2: 12, 3: 90})
+    for a in auditoria:
+        wa.append([a["titulo"], STATUS.get(a["status"], a["status"]), a["detalhe"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

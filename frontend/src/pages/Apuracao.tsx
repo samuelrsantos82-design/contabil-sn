@@ -1,30 +1,62 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Calculator, FileDown, Save, Send, ShieldCheck } from "lucide-react";
-import { api, brl, compAtual, fmtCnpj, fmtComp } from "../api";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  AlertTriangle, BadgeCheck, Calculator, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleX, FileDown,
+  FileJson, FileSpreadsheet, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Send, ShieldCheck, Wallet, Zap,
+} from "lucide-react";
+import { api, baixar, brl, compAtual, fmtCnpj, fmtComp, pct } from "../api";
 import { useApp } from "../contexto";
-import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { Botao, Cabecalho, Cartao, ItemMenu, MenuAcoes, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { SERIES } from "../components/graficos";
 
 type Parcela = { anexo: string; iss_retido: boolean; receita: string; faixa: number; aliquota_efetiva: string; tributos: Record<string, string>; valor: string };
 type Calculo = { rbt12: string; receita_mes: string; valor_das: string; parcelas: Parcela[]; avisos: string[] };
-type Salva = { situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string };
+type Salva = {
+  situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string; numero_declaracao?: string | null;
+  das_gerado_em?: string | null; fechada: boolean; fechada_em?: string | null; ciencia_quebra: boolean;
+};
 type Mes = { competencia: string; receita: string; folha: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
-type Previa = { calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null; meses: Mes[]; folha_pa: string | null; exige_folha: boolean };
+type ItemAuditoria = { id: string; titulo: string; status: "ok" | "atencao" | "erro"; detalhe: string; acao: string | null };
+type Previa = {
+  calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null; meses: Mes[]; folha_pa: string | null; exige_folha: boolean;
+  rba: string; fator_r: string | null; auditoria: ItemAuditoria[];
+  receitas: { servicos: string; iss_retido: string; sem_retencao: string; canceladas: number; canceladas_valor: string; liquida: string };
+};
 
 const SITUACAO: Record<string, [string, "slate" | "azul" | "verde"]> = {
-  rascunho: ["Rascunho salvo", "slate"],
+  rascunho: ["Prévia salva", "slate"],
   calculada_serpro: ["Calculada no PGDAS-D", "azul"],
   transmitida: ["Transmitida", "verde"],
 };
+const TRIBUTOS = ["IRPJ", "CSLL", "COFINS", "PIS", "CPP", "ICMS", "IPI", "ISS"];
+
+const mesVizinho = (c: string, d: number) => {
+  const [a, m] = c.split("-").map(Number);
+  const x = new Date(a, m - 1 + d, 1);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
+};
+
+/** Competência com setas para o mês anterior e o seguinte. */
+export function SeletorCompetencia({ comp, setComp }: { comp: string; setComp: (c: string) => void }) {
+  return (
+    <div className="flex items-center rounded-xl border border-slate-200 bg-white shadow-xs">
+      <button className="rounded-l-xl px-2 py-2 text-slate-500 hover:bg-slate-50" onClick={() => setComp(mesVizinho(comp, -1))} title="Mês anterior"><ChevronLeft className="h-4 w-4" /></button>
+      <input type="month" className="w-40 border-x border-slate-200 bg-transparent px-2 py-1.5 text-center text-sm outline-none" value={comp} onChange={(e) => e.target.value && setComp(e.target.value)} />
+      <button className="rounded-r-xl px-2 py-2 text-slate-500 hover:bg-slate-50" onClick={() => setComp(mesVizinho(comp, 1))} title="Próximo mês"><ChevronRight className="h-4 w-4" /></button>
+    </div>
+  );
+}
 
 export default function Apuracao() {
   const { empresa, todas, setEmpresaId } = useApp();
   const avisar = useAviso();
+  const navegar = useNavigate();
   const [params] = useSearchParams();
   const [comp, setComp] = useState(params.get("comp") || compAtual());
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState("");
   const [confirmar, setConfirmar] = useState(false);
+  const [aba, setAba] = useState("geral");
 
   const carregar = useCallback(async () => {
     if (!empresa || !comp) return;
@@ -36,6 +68,7 @@ export default function Apuracao() {
   }, [empresa, comp, avisar]);
 
   useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { setAba("geral"); }, [empresa, comp]);
 
   const acao = async (nome: string, fn: () => Promise<unknown>, ok: string) => {
     setOcupado(nome);
@@ -51,7 +84,10 @@ export default function Apuracao() {
   };
 
   const base = empresa ? `/api/empresas/${empresa.id}/apuracoes/${comp}` : "";
-  const salvar = () => acao("salvar", () => api.post(base), "Apuração salva");
+  const salvar = () => acao("salvar", () => api.post(base), "Apuração calculada e salva");
+  const fechar = () => acao("fechar", () => api.post(base + "/fechar"), "Apuração fechada: valores congelados");
+  const reabrir = () => acao("reabrir", () => api.post(base + "/reabrir"), "Apuração reaberta");
+  const ciencia = () => acao("ciencia", () => api.post(base + "/ciencia-quebra"), "Ciência da quebra de sequência registrada");
   const calcularSerpro = () => acao("serpro", () => api.post(base + "/serpro", { transmitir: false }), "Cálculo recebido do PGDAS-D");
   const transmitir = () => { setConfirmar(false); acao("transmitir", () => api.post(base + "/serpro", { transmitir: true, confirmo: true }), "Declaração transmitida!"); };
   const gerarDas = () => acao("das", async () => {
@@ -62,56 +98,167 @@ export default function Apuracao() {
     a.download = `DAS_${empresa!.cnpj}_${comp}.pdf`;
     a.click();
   }, "DAS gerado");
+  const conferencia = () => acao("conferencia", () => baixar(base + "/conferencia", `conferencia_${empresa!.cnpj}_${comp}.xlsx`), "Relatório de conferência baixado");
+  const declaracao = () => {
+    const blob = new Blob([JSON.stringify(previa?.salva?.resposta_serpro ?? {}, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `PGDAS-D_${empresa!.cnpj}_${comp}.json`;
+    a.click();
+  };
 
   if (todas) return <ApuracaoTodas comp={comp} setComp={setComp} abrir={setEmpresaId} />;
   if (!empresa) return <Vazio icone={<Calculator />} titulo="Cadastre uma empresa primeiro" />;
   const c = previa?.calculo;
   const s = previa?.salva;
+  const transmitida = s?.situacao === "transmitida";
+  const fechada = !!s?.fechada;
+  const quebraPendente = previa?.auditoria.some((a) => a.id === "quebra" && a.status === "erro");
+  const anexos = [...new Set((c?.parcelas ?? []).map((p) => p.anexo))];
+  const parcelas = (c?.parcelas ?? []).filter((p) => aba === "geral" || p.anexo === aba);
+  const somar = (campo: (p: Parcela) => number) => parcelas.reduce((t, p) => t + campo(p), 0);
+  const receitaAba = somar((p) => Number(p.receita));
+  const dasAba = somar((p) => Number(p.valor));
+  const tributosAba = TRIBUTOS.map((t) => ({ t, v: somar((p) => Number(p.tributos[t] ?? 0)) })).filter((x) => x.v > 0);
+
+  const acoes: ItemMenu[] = transmitida ? [
+    { rotulo: "Gerar e baixar o DAS", icone: <FileDown />, onClick: gerarDas, dica: "Guia em PDF pelo Integra Contador" },
+    { rotulo: "Retransmitir (retificar)", icone: <RefreshCw />, onClick: () => avisar("erro", "Para alterar uma declaração transmitida, faça a retificação no PGDAS-D."), dica: "A retificação é feita no portal do Simples", desativado: true },
+  ] : [
+    { rotulo: "Calcular no PGDAS-D", icone: <ShieldCheck />, onClick: calcularSerpro, desativado: !s, dica: s ? "Confere no SERPRO sem transmitir" : "Salve a apuração antes" },
+    { rotulo: "Transmitir declaração", icone: <Send />, onClick: () => setConfirmar(true), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Entrega oficial, não pode ser desfeita" },
+    { rotulo: "Gerar DAS", icone: <FileDown />, onClick: gerarDas, desativado: true, dica: "Disponível depois de transmitir" },
+  ];
+  const outras: ItemMenu[] = [
+    { rotulo: "Relatório de conferência", icone: <FileSpreadsheet />, onClick: conferencia, dica: "Excel com a tributação nota a nota" },
+    { rotulo: "Imprimir relatório", icone: <Printer />, onClick: () => window.print(), dica: "Painel e auditoria em PDF" },
+    ...(s?.resposta_serpro ? [{ rotulo: "Declaração (resposta do PGDAS-D)", icone: <FileJson />, onClick: declaracao, dica: s.numero_declaracao ? `Nº ${s.numero_declaracao}` : "Dados devolvidos pelo SERPRO" }] : []),
+    fechada
+      ? { rotulo: "Abrir a apuração", icone: <LockOpen />, onClick: reabrir, separador: true, desativado: transmitida, dica: transmitida ? "Transmitida: só por retificação" : "Volta a recalcular com as notas atuais" }
+      : { rotulo: "Fechar apuração", icone: <Lock />, onClick: fechar, separador: true, dica: "Congela valores e notas desta competência" },
+  ];
 
   return (
     <>
-      <Cabecalho titulo="Apuração do Simples Nacional" subtitulo={`${empresa.razao_social} · ${fmtCnpj(empresa.cnpj)}`}
-        acoes={<div className="w-48"><input type="month" className="input" value={comp} onChange={(e) => setComp(e.target.value)} /></div>} />
+      <Cabecalho sobretitulo="Rotina" titulo="Apuração do Simples Nacional"
+        subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
+        acoes={<>
+          <SeletorCompetencia comp={comp} setComp={setComp} />
+          {!fechada && <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar}>{s ? "Recalcular" : "Calcular e salvar"}</Botao>}
+          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "fechar", "reabrir"].includes(ocupado)} />
+          <MenuAcoes rotulo="Ações" variante="primario" icone={<Zap className="h-4 w-4" />} itens={acoes} carregando={["serpro", "transmitir", "das"].includes(ocupado)} />
+        </>} />
 
-      {c && (
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Indicador rotulo="Receita do mês" valor={brl(c.receita_mes)} sub={`${previa!.quantidade_notas} nota(s) emitida(s)`} />
-              <Indicador rotulo="RBT12" valor={brl(c.rbt12)} sub="Receita dos 12 meses anteriores" />
-              <Indicador rotulo="DAS estimado" valor={brl(c.valor_das)} destaque sub="Prévia calculada no sistema" />
+      {s && (fechada || transmitida) && (
+        <div className={`surgir mb-5 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 text-sm ${transmitida ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-marca-200 bg-marca-50 text-marca-800"}`}>
+          {transmitida ? <BadgeCheck className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+          <span>
+            {transmitida ? <>Declaração <b>transmitida</b>{s.numero_declaracao ? ` (nº ${s.numero_declaracao})` : ""}. </> : <>Apuração <b>fechada</b>. </>}
+            Valores e notas congelados{s.fechada_em ? ` em ${new Date(s.fechada_em.endsWith("Z") || s.fechada_em.includes("+") ? s.fechada_em : s.fechada_em + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}.
+            {s.das_gerado_em ? " DAS já gerado." : transmitida ? " Falta gerar o DAS." : " Notas novas só entram ao reabrir."}
+          </span>
+          {!transmitida && <button onClick={reabrir} className="ml-auto font-medium underline-offset-2 hover:underline">Abrir a apuração</button>}
+        </div>
+      )}
+
+      {!c ? (
+        <div className="grid gap-4 sm:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-2xl bg-white/70" />)}</div>
+      ) : (
+        <div className="grid gap-6 xl:grid-cols-[1fr_330px]">
+          <div className="min-w-0 space-y-6">
+            {/* abas por anexo */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-xl bg-slate-100 p-1">
+                {["geral", ...anexos].map((a) => (
+                  <button key={a} onClick={() => setAba(a)}
+                    className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${aba === a ? "bg-white text-marca-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+                    {a === "geral" ? "Geral" : `Anexo ${a}`}
+                  </button>
+                ))}
+              </div>
+              {s ? <Selo cor={SITUACAO[s.situacao]?.[1]}>{SITUACAO[s.situacao]?.[0]}</Selo> : <Selo cor="amarelo">Não salva: prévia ao vivo</Selo>}
+              {previa!.fator_r && <Selo cor="azul">Fator R {pct(previa!.fator_r)}</Selo>}
+              <span className="ml-auto text-xs text-slate-400">{previa!.quantidade_notas} nota(s) emitida(s) em {fmtComp(comp)}</span>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+              <Bloco titulo="Receitas" icone={<Layers />} linhas={aba === "geral" ? [
+                ["Serviços", brl(previa!.receitas.sem_retencao)],
+                ["Com ISS retido", brl(previa!.receitas.iss_retido)],
+                [`Canceladas (${previa!.receitas.canceladas})`, brl(previa!.receitas.canceladas_valor), true],
+              ] : parcelas.map((p) => [p.iss_retido ? "Com ISS retido" : "Sem retenção", brl(p.receita)] as [string, string])}
+                total={["Receita líquida", brl(aba === "geral" ? previa!.receitas.liquida : receitaAba)]} />
+              <Bloco titulo="Faturamento" icone={<Wallet />} linhas={[
+                ["RBT12", brl(c.rbt12)],
+                ["RBA no ano", brl(previa!.rba)],
+                ["Faixa", parcelas[0] ? `${parcelas[0].faixa}ª faixa` : "—"],
+              ]} total={["Alíquota efetiva", parcelas.length === 1 ? pct(parcelas[0].aliquota_efetiva) : parcelas.length ? `${pct(Math.min(...parcelas.map((p) => Number(p.aliquota_efetiva))))} a ${pct(Math.max(...parcelas.map((p) => Number(p.aliquota_efetiva))))}` : "—"]} />
+              <div className="surgir relative overflow-hidden rounded-2xl bg-gradient-to-br from-marca-600 via-marca-700 to-marca-900 p-5 text-white shadow-lg shadow-marca-900/20 md:col-span-2 2xl:col-span-1">
+                <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-orange-400/30 blur-2xl" />
+                <p className="relative text-sm text-marca-100">Valor do DAS {aba !== "geral" && `· Anexo ${aba}`}</p>
+                <p className="relative mt-1 text-3xl font-semibold tracking-tight tabular-nums">{brl(dasAba)}</p>
+                <div className="relative mt-4 flex items-end justify-between">
+                  <div>
+                    <p className="whitespace-nowrap text-xs text-marca-200">% da receita</p>
+                    <p className="text-lg font-semibold tabular-nums">{pct(receitaAba ? (dasAba / receitaAba) * 100 : 0)}</p>
+                  </div>
+                  <p className="whitespace-nowrap text-right text-xs text-marca-200">{s && fechada ? "Valor congelado" : "Prévia do sistema"}<br />vence 20/{mesVizinho(comp, 1).split("-").reverse().join("/")}</p>
+                </div>
+              </div>
             </div>
 
             {c.avisos.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
                 {c.avisos.map((a) => <p key={a} className="flex gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{a}</p>)}
               </div>
             )}
 
-            {previa!.meses?.length > 0 && <Rbt12 empresaId={empresa.id} comp={comp} previa={previa!} rbt12={c.rbt12} aoSalvar={carregar} />}
-
-            <Cartao titulo="Memória de cálculo">
-              {c.parcelas.length === 0 ? (
+            <Cartao titulo="Percentual sobre a receita e DAS" subtitulo="Quanto cada tributo representa da receita do mês" icone={<Calculator />}>
+              {tributosAba.length === 0 ? (
                 <p className="text-sm text-slate-500">Nenhuma nota emitida nesta competência. Importe as notas na tela de Notas fiscais.</p>
-              ) : c.parcelas.map((p) => (
-                <div key={p.anexo + p.iss_retido} className="mb-5 last:mb-0">
-                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <Selo cor="azul">Anexo {p.anexo}</Selo><Selo>Faixa {p.faixa}</Selo>
-                    {p.iss_retido && <Selo cor="amarelo">ISS retido</Selo>}
-                    <span className="ml-auto text-sm text-slate-500">Receita {brl(p.receita)} × alíquota efetiva <b>{Number(p.aliquota_efetiva).toFixed(2).replace(".", ",")}%</b></span>
+              ) : (
+                <div className="space-y-2.5">
+                  {tributosAba.map(({ t, v }, i) => (
+                    <div key={t} className="grid grid-cols-[70px_1fr_110px_70px] items-center gap-3 text-sm">
+                      <span className="flex items-center gap-2 font-medium text-slate-700"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: SERIES[i] }} />{t}</span>
+                      <span className="h-2 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full" style={{ width: `${(v / Math.max(...tributosAba.map((x) => x.v))) * 100}%`, background: SERIES[i] }} /></span>
+                      <span className="text-right tabular-nums text-slate-800">{brl(v)}</span>
+                      <span className="text-right text-xs tabular-nums text-slate-500">{pct(receitaAba ? (v / receitaAba) * 100 : 0)}</span>
+                    </div>
+                  ))}
+                  <div className="grid grid-cols-[70px_1fr_110px_70px] gap-3 border-t border-slate-100 pt-2.5 text-sm font-semibold">
+                    <span>DAS</span><span /><span className="text-right tabular-nums">{brl(dasAba)}</span><span className="text-right text-xs tabular-nums">{pct(receitaAba ? (dasAba / receitaAba) * 100 : 0)}</span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-                    {Object.entries(p.tributos).map(([t, v]) => (
-                      <div key={t} className="rounded-lg bg-slate-50 px-3 py-2"><p className="text-xs text-slate-500">{t}</p><p className="text-sm font-medium tabular-nums">{brl(v)}</p></div>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-right text-sm">Subtotal: <b>{brl(p.valor)}</b></p>
                 </div>
-              ))}
+              )}
             </Cartao>
 
+            {parcelas.length > 0 && (
+              <Cartao titulo="Memória de cálculo" subtitulo="Receita × alíquota efetiva de cada parcela" icone={<Layers />} semPadding>
+                <div className="overflow-x-auto">
+                  <table className="tabela">
+                    <thead><tr><th>Parcela</th><th className="text-right">Receita</th><th className="text-right">Faixa</th><th className="text-right">Alíquota efetiva</th>{TRIBUTOS.filter((t) => tributosAba.some((x) => x.t === t)).map((t) => <th key={t} className="text-right">{t}</th>)}<th className="text-right">DAS</th></tr></thead>
+                    <tbody>
+                      {parcelas.map((p) => (
+                        <tr key={p.anexo + p.iss_retido}>
+                          <td className="whitespace-nowrap"><span className="font-medium">Anexo {p.anexo}</span>{p.iss_retido && <span className="ml-2"><Selo cor="amarelo">ISS retido</Selo></span>}</td>
+                          <td className="text-right tabular-nums">{brl(p.receita)}</td>
+                          <td className="text-right">{p.faixa}ª</td>
+                          <td className="text-right tabular-nums">{pct(p.aliquota_efetiva, 4)}</td>
+                          {TRIBUTOS.filter((t) => tributosAba.some((x) => x.t === t)).map((t) => <td key={t} className="text-right tabular-nums text-slate-600">{brl(p.tributos[t] ?? 0)}</td>)}
+                          <td className="text-right font-semibold tabular-nums">{brl(p.valor)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Cartao>
+            )}
+
+            {previa!.meses?.length > 0 && aba === "geral" && <Rbt12 empresaId={empresa.id} comp={comp} previa={previa!} rbt12={c.rbt12} aoSalvar={carregar} />}
+
             {s?.resposta_serpro && (
-              <Cartao titulo="Resposta do SERPRO (PGDAS-D)">
+              <Cartao titulo="Resposta do SERPRO (PGDAS-D)" icone={<ShieldCheck />}>
                 {(s.resposta_serpro.mensagens ?? []).map((m: any, i: number) => <p key={i} className="text-sm">{m.codigo}: {m.texto}</p>)}
                 <details className="mt-2 text-xs"><summary className="cursor-pointer text-slate-500">Ver dados completos</summary>
                   <pre className="mt-2 max-h-80 overflow-auto rounded bg-slate-900 p-3 text-slate-100">{JSON.stringify(s.resposta_serpro.dados, null, 2)}</pre>
@@ -120,116 +267,230 @@ export default function Apuracao() {
             )}
           </div>
 
-          <div className="space-y-4">
-            <Cartao titulo="Etapas">
-              {s && <div className="mb-4"><Selo cor={SITUACAO[s.situacao]?.[1]}>{SITUACAO[s.situacao]?.[0]}</Selo></div>}
-              <div className="space-y-3">
-                <Etapa n={1} titulo="Salvar a prévia" texto="Grava o cálculo do sistema para esta competência.">
-                  <Botao variante="secundario" icone={<Save className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar} disabled={s?.situacao === "transmitida"} className="w-full">Salvar apuração</Botao>
-                </Etapa>
-                <Etapa n={2} titulo="Conferir no PGDAS-D" texto={Number(c.receita_mes) > 0 ? "Envia ao Integra Contador só para calcular, sem transmitir." : "Sem faturamento no mês: vai como declaração SEM MOVIMENTO (sem atividades)."}>
-                  <Botao variante="secundario" icone={<ShieldCheck className="h-4 w-4" />} carregando={ocupado === "serpro"} onClick={calcularSerpro} disabled={!s || s.situacao === "transmitida"} className="w-full">Calcular no SERPRO</Botao>
-                </Etapa>
-                <Etapa n={3} titulo="Transmitir declaração" texto="Entrega o PGDAS-D oficialmente. Não pode ser desfeito (só retificado).">
-                  <Botao icone={<Send className="h-4 w-4" />} carregando={ocupado === "transmitir"} onClick={() => setConfirmar(true)} disabled={!s || s.situacao === "transmitida"} className="w-full">Transmitir</Botao>
-                </Etapa>
-                <Etapa n={4} titulo="Gerar o DAS" texto="Baixa a guia em PDF.">
-                  <Botao variante="secundario" icone={<FileDown className="h-4 w-4" />} carregando={ocupado === "das"} onClick={gerarDas} disabled={s?.situacao !== "transmitida"} className="w-full">Gerar DAS</Botao>
-                </Etapa>
-              </div>
+          <div className="space-y-6">
+            <PainelAuditoria itens={previa!.auditoria} onCiencia={ciencia} ocupado={ocupado === "ciencia"} onIr={(d) => navegar(d === "/fator-r" ? `/fator-r?comp=${comp}` : d)} />
+            <Cartao titulo="Etapas da competência" icone={<CheckCircle2 />}>
+              <ol className="relative space-y-4 border-l-2 border-slate-100 pl-5">
+                <Passo feito={!!s} titulo="Apurar" texto={s ? `Salva em ${new Date(s.atualizado_em.endsWith("Z") || s.atualizado_em.includes("+") ? s.atualizado_em : s.atualizado_em + "Z").toLocaleDateString("pt-BR")}` : "Calcule e salve a prévia"} />
+                <Passo feito={fechada} titulo="Fechar" texto={fechada ? "Valores congelados" : "Congela notas e valores"} />
+                <Passo feito={s?.situacao === "calculada_serpro" || transmitida} titulo="Conferir no PGDAS-D" texto="Cálculo oficial sem transmitir" />
+                <Passo feito={transmitida} titulo="Transmitir" texto={transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: quebra de sequência" : "Entrega oficial"} alerta={!transmitida && !!quebraPendente} />
+                <Passo feito={!!s?.das_gerado_em} titulo="Gerar DAS" texto={s?.das_gerado_em ? "Guia gerada" : "Baixar a guia em PDF"} />
+              </ol>
             </Cartao>
-            <p className="px-1 text-xs text-slate-400">A prévia segue a LC 123/2006 (tabelas de 2026). O valor oficial é sempre o calculado pelo PGDAS-D.</p>
+            <p className="px-1 text-xs text-slate-400">A prévia segue a LC 123/2006. O valor oficial é sempre o calculado pelo PGDAS-D.</p>
           </div>
         </div>
       )}
 
       <Modal aberto={confirmar} titulo="Transmitir PGDAS-D?" onFechar={() => setConfirmar(false)}>
         <p className="text-sm text-slate-600">
-          Você vai transmitir a declaração de <b>{empresa.razao_social}</b> da competência <b>{comp}</b> com receita de <b>{brl(c?.receita_mes)}</b>.
-          A transmissão é oficial e tem custo no Integra Contador.
+          Você vai transmitir a declaração de <b>{empresa.razao_social}</b> da competência <b>{fmtComp(comp)}</b> com receita de <b>{brl(c?.receita_mes)}</b> e DAS de <b>{brl(c?.valor_das)}</b>.
+          A transmissão é oficial, tem custo no Integra Contador e congela a apuração.
         </p>
         <div className="mt-6 flex justify-end gap-2">
           <Botao variante="secundario" onClick={() => setConfirmar(false)}>Cancelar</Botao>
-          <Botao onClick={transmitir}>Sim, transmitir</Botao>
+          <Botao icone={<Send className="h-4 w-4" />} onClick={transmitir}>Sim, transmitir</Botao>
         </div>
       </Modal>
     </>
   );
 }
 
-function Indicador({ rotulo, valor, sub, destaque }: { rotulo: string; valor: string; sub?: string; destaque?: boolean }) {
+function Bloco({ titulo, icone, linhas, total }: { titulo: string; icone: React.ReactNode; linhas: [string, string, boolean?][]; total: [string, string] }) {
   return (
-    <div className={`rounded-xl border p-5 shadow-sm ${destaque ? "border-marca-200 bg-gradient-to-br from-marca-600 to-orange-500 text-white" : "border-slate-200 bg-white"}`}>
-      <p className={`text-sm ${destaque ? "text-marca-50" : "text-slate-500"}`}>{rotulo}</p>
-      <p className="mt-1 text-2xl font-bold tabular-nums">{valor}</p>
-      {sub && <p className={`mt-1 text-xs ${destaque ? "text-marca-100" : "text-slate-400"}`}>{sub}</p>}
+    <div className="surgir rounded-2xl border border-slate-200/70 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+      <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><span className="text-marca-500 [&>svg]:h-4 [&>svg]:w-4">{icone}</span>{titulo}</div>
+      <dl className="space-y-1.5 text-sm">
+        {linhas.map(([r, v, apagado]) => (
+          <div key={r} className={`flex justify-between gap-2 ${apagado ? "text-slate-400" : ""}`}><dt className={`whitespace-nowrap ${apagado ? "" : "text-slate-500"}`}>{r}</dt><dd className="whitespace-nowrap tabular-nums">{v}</dd></div>
+        ))}
+      </dl>
+      <div className="mt-3 flex justify-between border-t border-slate-100 pt-2.5 text-sm font-semibold"><span className="whitespace-nowrap">{total[0]}</span><span className="whitespace-nowrap tabular-nums">{total[1]}</span></div>
     </div>
   );
 }
 
-function Etapa({ n, titulo, texto, children }: { n: number; titulo: string; texto: string; children: React.ReactNode }) {
+const ICONE_STATUS = {
+  ok: { icone: CircleCheck, cor: "text-emerald-500", fundo: "bg-emerald-50" },
+  atencao: { icone: CircleAlert, cor: "text-amber-500", fundo: "bg-amber-50" },
+  erro: { icone: CircleX, cor: "text-rose-500", fundo: "bg-rose-50" },
+};
+
+function PainelAuditoria({ itens, onCiencia, ocupado, onIr }: { itens: ItemAuditoria[]; onCiencia: () => void; ocupado: boolean; onIr: (d: string) => void }) {
+  const n = { erro: itens.filter((i) => i.status === "erro").length, atencao: itens.filter((i) => i.status === "atencao").length };
   return (
-    <div className="rounded-lg border border-slate-100 p-3">
-      <p className="text-sm font-medium"><span className="mr-2 text-marca-600">{n}.</span>{titulo}</p>
-      <p className="mb-2 mt-0.5 text-xs text-slate-500">{texto}</p>
-      {children}
-    </div>
+    <Cartao titulo="Painel de auditoria" subtitulo={n.erro || n.atencao ? `${n.erro} erro(s) · ${n.atencao} atenção` : "Tudo certo nesta competência"} icone={<ShieldCheck />} semPadding>
+      <ul className="divide-y divide-slate-100">
+        {itens.map((i) => {
+          const st = ICONE_STATUS[i.status];
+          return (
+            <li key={i.id} className="flex gap-3 px-5 py-3">
+              <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${st.fundo}`}><st.icone className={`h-4 w-4 ${st.cor}`} /></span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-800">{i.titulo}</p>
+                <p className="text-xs leading-relaxed text-slate-500">{i.detalhe}</p>
+                {i.acao === "ciencia" && <Botao variante="secundario" className="mt-2 !px-2.5 !py-1 text-xs" carregando={ocupado} onClick={onCiencia}>Dar ciência</Botao>}
+                {i.acao && i.acao.startsWith("/") && <button onClick={() => onIr(i.acao!)} className="mt-1 text-xs font-medium text-marca-600 hover:underline">Resolver →</button>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Cartao>
+  );
+}
+
+function Passo({ feito, titulo, texto, alerta }: { feito: boolean; titulo: string; texto: string; alerta?: boolean }) {
+  return (
+    <li className="relative">
+      <span className={`absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white ${feito ? "bg-emerald-500" : alerta ? "bg-rose-500" : "bg-slate-200"}`}>
+        {feito && <CheckCircle2 className="h-3 w-3 text-white" />}
+      </span>
+      <p className={`text-sm font-medium ${feito ? "text-slate-800" : "text-slate-500"}`}>{titulo}</p>
+      <p className={`text-xs ${alerta ? "text-rose-600" : "text-slate-400"}`}>{texto}</p>
+    </li>
   );
 }
 
 type LinhaTodas = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; receita_mes: string | null;
   rbt12: string | null; valor_das: string | null; quantidade_notas: number; erro: string | null;
-  situacao: string | null; das_gerado: boolean;
+  situacao: string | null; das_gerado: boolean; fechada: boolean; valor_salvo: string | null;
 };
+type Resultado = { ok: number; erro: number; resultados: { empresa_id: number; razao_social: string; ok: boolean; mensagem: string }[] };
 
 function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: string) => void; abrir: (id: number) => void }) {
   const avisar = useAviso();
   const [linhas, setLinhas] = useState<LinhaTodas[] | null>(null);
+  const [marcadas, setMarcadas] = useState<Set<number>>(new Set());
+  const [operacao, setOperacao] = useState("salvar");
+  const [rodando, setRodando] = useState(false);
+  const [resultado, setResultado] = useState<Resultado | null>(null);
+  const [filtro, setFiltro] = useState<"todas" | "abertas" | "fechadas" | "transmitidas" | "nao">("todas");
 
-  useEffect(() => {
+  const carregar = useCallback(() => {
     if (!comp) return;
-    setLinhas(null);
     api.get<LinhaTodas[]>(`/api/esteira/apuracoes?competencia=${comp}`).then(setLinhas).catch((e) => avisar("erro", (e as Error).message));
   }, [comp, avisar]);
+  useEffect(() => { setLinhas(null); setMarcadas(new Set()); carregar(); }, [carregar]);
 
+  const visiveis = (linhas ?? []).filter((l) => filtro === "todas" || (filtro === "nao" && !l.situacao)
+    || (filtro === "abertas" && l.situacao && !l.fechada) || (filtro === "fechadas" && l.fechada && l.situacao !== "transmitida")
+    || (filtro === "transmitidas" && l.situacao === "transmitida"));
   const totais = useMemo(() => (linhas ?? []).reduce((t, l) => ({
-    receita: t.receita + Number(l.receita_mes ?? 0), das: t.das + Number(l.valor_das ?? 0), notas: t.notas + l.quantidade_notas,
+    receita: t.receita + Number(l.receita_mes ?? 0), das: t.das + Number((l.fechada ? l.valor_salvo : l.valor_das) ?? 0), notas: t.notas + l.quantidade_notas,
   }), { receita: 0, das: 0, notas: 0 }), [linhas]);
+  const todasMarcadas = visiveis.length > 0 && visiveis.every((l) => marcadas.has(l.empresa_id));
+  const alternar = (id: number) => setMarcadas((m) => { const n = new Set(m); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const conta = (f: typeof filtro) => (linhas ?? []).filter((l) => f === "todas" || (f === "nao" && !l.situacao) || (f === "abertas" && l.situacao && !l.fechada) || (f === "fechadas" && l.fechada && l.situacao !== "transmitida") || (f === "transmitidas" && l.situacao === "transmitida")).length;
+
+  const executar = async () => {
+    setRodando(true);
+    try {
+      const r = await api.post<Resultado>("/api/esteira/apuracoes/lote", { competencia: comp, empresas: [...marcadas], operacao });
+      setResultado(r);
+      setMarcadas(new Set());
+      carregar();
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    } finally {
+      setRodando(false);
+    }
+  };
+
+  const OPERACOES: Record<string, string> = { salvar: "Calcular e salvar apuração", fechar: "Fechar apuração", reabrir: "Abrir apuração" };
 
   return (
     <>
-      <Cabecalho titulo="Apuração do Simples Nacional" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · clique numa empresa para apurar`}
-        acoes={<div className="w-48"><input type="month" className="input" value={comp} onChange={(e) => setComp(e.target.value)} /></div>} />
+      <Cabecalho sobretitulo="Rotina" titulo="Apuração em lote" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · marque as empresas e escolha a operação`}
+        acoes={<SeletorCompetencia comp={comp} setComp={setComp} />} />
       {linhas && (
         <>
-          <div className="mb-6 grid gap-4 sm:grid-cols-3">
-            <Indicador rotulo="Receita do mês (todas)" valor={brl(totais.receita)} sub={`${totais.notas} nota(s) emitida(s)`} />
-            <Indicador rotulo="Empresas apuradas" valor={`${linhas.filter((l) => l.situacao).length} de ${linhas.length}`} />
-            <Indicador rotulo="DAS estimado (todas)" valor={brl(totais.das)} destaque sub="Prévia calculada no sistema" />
+          <div className="mb-6 grid gap-4 sm:grid-cols-4">
+            <Mini rotulo="Receita do mês" valor={brl(totais.receita)} sub={`${totais.notas} nota(s) emitida(s)`} />
+            <Mini rotulo="Apuradas" valor={`${linhas.filter((l) => l.situacao).length} de ${linhas.length}`} sub={`${linhas.filter((l) => l.fechada).length} fechada(s)`} />
+            <Mini rotulo="Transmitidas" valor={`${linhas.filter((l) => l.situacao === "transmitida").length}`} sub={`${linhas.filter((l) => l.das_gerado).length} com DAS gerado`} />
+            <Mini rotulo="DAS da competência" valor={brl(totais.das)} sub="Soma das apurações" destaque />
           </div>
-          <Cartao>
-            <div className="-m-5 overflow-x-auto">
+          <Cartao semPadding>
+            <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-4 py-2.5">
+              {([["todas", "Todas"], ["nao", "Não apuradas"], ["abertas", "Abertas"], ["fechadas", "Fechadas"], ["transmitidas", "Transmitidas"]] as const).map(([k, r]) => (
+                <button key={k} onClick={() => setFiltro(k)} className={`rounded-lg px-3 py-1.5 text-sm transition ${filtro === k ? "bg-marca-50 font-medium text-marca-700" : "text-slate-500 hover:bg-slate-50"}`}>
+                  {r} <span className="text-xs text-slate-400">{conta(k)}</span>
+                </button>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
               <table className="tabela">
-                <thead><tr><th>Empresa</th><th className="text-right">Notas</th><th className="text-right">Receita do mês</th><th className="text-right">RBT12</th><th className="text-right">DAS estimado</th><th>Situação</th></tr></thead>
+                <thead><tr>
+                  <th className="w-10"><input type="checkbox" className="accent-marca-600" checked={todasMarcadas} onChange={() => setMarcadas(todasMarcadas ? new Set() : new Set(visiveis.map((l) => l.empresa_id)))} /></th>
+                  <th>Empresa</th><th className="text-right">Notas</th><th className="text-right">Receita do mês</th><th className="text-right">RBT12</th><th className="text-right">DAS</th><th className="text-right">% receita</th><th>Situação</th><th />
+                </tr></thead>
                 <tbody>
-                  {linhas.map((l) => (
-                    <tr key={l.empresa_id} className="cursor-pointer hover:bg-marca-50/50" onClick={() => abrir(l.empresa_id)}>
-                      <td><p className="max-w-72 truncate font-medium">{l.razao_social}</p><p className="font-mono text-xs text-slate-400">{l.codigo ? `${l.codigo} · ` : ""}{fmtCnpj(l.cnpj)}</p></td>
-                      <td className="text-right tabular-nums">{l.quantidade_notas}</td>
-                      <td className="text-right tabular-nums">{l.erro ? "—" : brl(l.receita_mes)}</td>
-                      <td className="text-right tabular-nums text-slate-500">{l.erro ? "—" : brl(l.rbt12)}</td>
-                      <td className="text-right font-medium tabular-nums">{l.erro ? <span className="text-xs text-rose-600" title={l.erro}>erro no cálculo</span> : brl(l.valor_das)}</td>
-                      <td>{l.das_gerado ? <Selo cor="verde">DAS gerado</Selo> : l.situacao ? <Selo cor={SITUACAO[l.situacao]?.[1]}>{SITUACAO[l.situacao]?.[0]}</Selo> : <Selo>Não apurada</Selo>}</td>
-                    </tr>
-                  ))}
+                  {visiveis.map((l) => {
+                    const das = l.fechada ? l.valor_salvo : l.valor_das;
+                    return (
+                      <tr key={l.empresa_id} className={marcadas.has(l.empresa_id) ? "bg-marca-50/60" : ""}>
+                        <td><input type="checkbox" className="accent-marca-600" checked={marcadas.has(l.empresa_id)} onChange={() => alternar(l.empresa_id)} /></td>
+                        <td><p className="max-w-72 truncate font-medium">{l.razao_social}</p><p className="font-mono text-xs text-slate-400">{l.codigo ? `${l.codigo} · ` : ""}{fmtCnpj(l.cnpj)}</p></td>
+                        <td className="text-right tabular-nums">{l.quantidade_notas}</td>
+                        <td className="text-right tabular-nums">{l.erro ? "—" : brl(l.receita_mes)}</td>
+                        <td className="text-right tabular-nums text-slate-500">{l.erro ? "—" : brl(l.rbt12)}</td>
+                        <td className="text-right font-medium tabular-nums">{l.erro ? <span className="text-xs text-rose-600" title={l.erro}>erro no cálculo</span> : brl(das)}</td>
+                        <td className="text-right tabular-nums text-slate-500">{Number(l.receita_mes) ? pct((Number(das) / Number(l.receita_mes)) * 100) : "—"}</td>
+                        <td className="whitespace-nowrap">
+                          {l.das_gerado ? <Selo cor="verde">DAS gerado</Selo> : l.situacao ? <Selo cor={SITUACAO[l.situacao]?.[1]}>{SITUACAO[l.situacao]?.[0]}</Selo> : <Selo>Não apurada</Selo>}
+                          {l.fechada && l.situacao !== "transmitida" && <span className="ml-1 inline-flex align-middle text-marca-500" title="Fechada"><Lock className="h-3.5 w-3.5" /></span>}
+                        </td>
+                        <td className="text-right"><button onClick={() => abrir(l.empresa_id)} className="rounded-lg px-2 py-1 text-xs font-medium text-marca-600 hover:bg-marca-50">Abrir →</button></td>
+                      </tr>
+                    );
+                  })}
+                  {visiveis.length === 0 && <tr><td colSpan={9} className="py-10 text-center text-sm text-slate-400">Nenhuma empresa neste filtro</td></tr>}
                 </tbody>
               </table>
             </div>
           </Cartao>
+          <div className="h-20" />
+
+          {/* barra de operação em lote */}
+          <div className={`fixed bottom-6 right-8 z-30 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 p-2.5 pl-4 shadow-2xl shadow-slate-900/15 backdrop-blur transition ${marcadas.size ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"}`}>
+            <span className="whitespace-nowrap text-sm"><b>{marcadas.size}</b> empresa(s)</span>
+            <select className="input w-56 py-1.5" value={operacao} onChange={(e) => setOperacao(e.target.value)}>
+              {Object.entries(OPERACOES).map(([k, r]) => <option key={k} value={k}>{r}</option>)}
+            </select>
+            <Botao icone={<Save className="h-4 w-4" />} carregando={rodando} onClick={executar} className="whitespace-nowrap">Realizar operação em lote</Botao>
+          </div>
         </>
       )}
+
+      <Modal aberto={!!resultado} titulo="Resultado da operação em lote" onFechar={() => setResultado(null)} largura="max-w-2xl">
+        {resultado && (
+          <>
+            <p className="mb-3 text-sm text-slate-600"><b className="text-emerald-700">{resultado.ok}</b> concluída(s) · <b className={resultado.erro ? "text-rose-700" : ""}>{resultado.erro}</b> com erro</p>
+            <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-100">
+              {resultado.resultados.map((r) => (
+                <li key={r.empresa_id} className="flex items-start gap-2 px-3 py-2 text-sm">
+                  {r.ok ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" /> : <CircleX className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />}
+                  <span className="min-w-0"><span className="font-medium">{r.razao_social}</span>{!r.ok && <span className="block text-xs text-rose-600">{r.mensagem}</span>}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Modal>
     </>
+  );
+}
+
+function Mini({ rotulo, valor, sub, destaque }: { rotulo: string; valor: string; sub?: string; destaque?: boolean }) {
+  return (
+    <div className={`surgir rounded-2xl border p-5 ${destaque ? "border-transparent bg-gradient-to-br from-marca-600 via-marca-700 to-marca-900 text-white shadow-lg shadow-marca-900/20" : "border-slate-200/70 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]"}`}>
+      <p className={`text-sm ${destaque ? "text-marca-100" : "text-slate-500"}`}>{rotulo}</p>
+      <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{valor}</p>
+      {sub && <p className={`mt-1 text-xs ${destaque ? "text-marca-200" : "text-slate-400"}`}>{sub}</p>}
+    </div>
   );
 }
 

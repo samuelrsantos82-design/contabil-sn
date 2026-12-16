@@ -113,6 +113,8 @@ def _publica(a: Apuracao | None):
             "rbt12": str(a.rbt12), "valor_das": str(a.valor_das), "situacao": a.situacao,
             "detalhes": json.loads(a.detalhes_json),
             "resposta_serpro": json.loads(a.resposta_serpro) if a.resposta_serpro else None,
+            "numero_declaracao": a.numero_declaracao, "das_gerado_em": a.das_gerado_em,
+            "fechada": bool(a.fechada), "fechada_em": a.fechada_em, "ciencia_quebra": bool(a.ciencia_quebra),
             "atualizado_em": a.atualizado_em}
 
 
@@ -122,20 +124,113 @@ def listar(eid: int, db: Session = Depends(get_db)):
     return [_publica(a) for a in db.scalars(q)]
 
 
-@router.get("/{comp}/previa")
-def previa(eid: int, comp: str, db: Session = Depends(get_db)):
+def _salva(db: Session, eid: int, mes: date) -> Apuracao | None:
+    return db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
+
+
+def _empresa(db: Session, eid: int) -> Empresa:
     e = db.get(Empresa, eid)
     if not e:
         raise HTTPException(404, "Empresa não encontrada")
+    return e
+
+
+def _notas_mes(db: Session, eid: int, mes: date):
+    fim = date(mes.year + (mes.month == 12), mes.month % 12 + 1, 1)
+    return list(db.scalars(select(NotaFiscal).where(
+        NotaFiscal.empresa_id == eid, NotaFiscal.tipo == "emitida",
+        NotaFiscal.competencia >= mes, NotaFiscal.competencia < fim).order_by(NotaFiscal.data_emissao)))
+
+
+@router.get("/{comp}/previa")
+def previa(eid: int, comp: str, db: Session = Depends(get_db)):
+    from .analise import auditoria
+    e = _empresa(db, eid)
     mes = _mes(comp)
     res, qtd, folha12 = dados_apuracao(db, e, mes)
-    salva = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
+    salva = _salva(db, eid, mes)
+    meses_l = meses_rbt12(db, e, mes)
     meses = [{"competencia": x["mes"].strftime("%Y-%m"), "receita": str(x["receita"]),
               "folha": None if x["folha"] is None else str(x["folha"]),
-              "origem": x["origem"], "notas": x["notas"]} for x in meses_rbt12(db, e, mes)]
+              "origem": x["origem"], "notas": x["notas"]} for x in meses_l]
     fpa = folhas_13(db, e, mes)[mes]
-    return {"calculo": res.como_dict(), "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva),
-            "meses": meses, "folha_pa": None if fpa is None else str(fpa), "exige_folha": exige_folha(e, res.como_dict())}
+    calculo = res.como_dict()
+    if salva and salva.fechada:
+        # Apuração fechada: mostra os valores congelados no fechamento
+        calculo = json.loads(salva.detalhes_json)
+    receita = D(calculo["receita_mes"])
+    rba = sum((x["receita"] for x in meses_l if x["mes"].year == mes.year), D(0)) + receita
+    notas = _notas_mes(db, eid, mes)
+    canceladas = [n for n in notas if n.cancelada]
+    retido = sum((n.valor_servico for n in notas if not n.cancelada and n.iss_retido), D(0))
+    return {"calculo": calculo, "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva),
+            "meses": meses, "folha_pa": None if fpa is None else str(fpa), "exige_folha": exige_folha(e, calculo),
+            "rba": str(rba),
+            "receitas": {"servicos": str(receita), "iss_retido": str(retido),
+                         "sem_retencao": str(receita - retido),
+                         "canceladas": len(canceladas), "canceladas_valor": str(sum((n.valor_servico for n in canceladas), D(0))),
+                         "liquida": str(receita)},
+            "fator_r": None if not e.fator_r or not res.rbt12 else f"{folha12 / res.rbt12 * 100:.2f}",
+            "auditoria": auditoria(db, e, mes, res, folha12, salva)}
+
+
+def _exige_aberta(a: Apuracao | None):
+    if a and a.fechada:
+        raise HTTPException(400, "A apuração está fechada. Reabra para recalcular.")
+
+
+@router.post("/{comp}/fechar")
+def fechar(eid: int, comp: str, db: Session = Depends(get_db)):
+    """Congela valores e notas da competência (salva a prévia se ainda não houver)."""
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    if not a:
+        salvar(eid, comp, db)
+        a = _salva(db, eid, mes)
+    a.fechada, a.fechada_em = True, datetime.now(timezone.utc)
+    db.commit()
+    return _publica(a)
+
+
+@router.post("/{comp}/reabrir")
+def reabrir(eid: int, comp: str, db: Session = Depends(get_db)):
+    a = _salva(db, eid, _mes(comp))
+    if not a:
+        raise HTTPException(400, "Não há apuração salva nesta competência")
+    if a.situacao == "transmitida":
+        raise HTTPException(400, "A declaração já foi transmitida. Para alterar valores, faça uma retificação no PGDAS-D.")
+    a.fechada, a.fechada_em = False, None
+    db.commit()
+    return _publica(a)
+
+
+@router.post("/{comp}/ciencia-quebra")
+def ciencia_quebra(eid: int, comp: str, db: Session = Depends(get_db)):
+    """Registra que o usuário conferiu a quebra de sequência de notas."""
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    if not a:
+        salvar(eid, comp, db)
+        a = _salva(db, eid, mes)
+    a.ciencia_quebra = True
+    db.commit()
+    return _publica(a)
+
+
+@router.get("/{comp}/conferencia")
+def relatorio_conferencia(eid: int, comp: str, db: Session = Depends(get_db)):
+    """Planilha de conferência: notas do mês com anexo, alíquota e tributos de cada uma."""
+    from fastapi.responses import Response
+    from ..services.planilhas import conferencia_apuracao
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    p = previa(eid, comp, db)
+    rbt12_bruto = sum((D(m["receita"]) for m in p["meses"]), D(0))
+    anexo_base = simples.anexo_por_fator_r(D(p["folha12"]), rbt12_bruto) if e.fator_r else e.anexo_padrao
+    conteudo = conferencia_apuracao(e, mes, p["calculo"], _notas_mes(db, eid, mes), p["auditoria"], p["rba"], anexo_base)
+    nome = f"conferencia_{e.cnpj}_{comp}.xlsx"
+    return Response(conteudo, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
 
 @router.post("/{comp}")
@@ -148,6 +243,7 @@ def salvar(eid: int, comp: str, db: Session = Depends(get_db)):
     a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
     if a and a.situacao == "transmitida":
         raise HTTPException(400, "Esta competência já foi transmitida. Para alterar, faça uma retificação.")
+    _exige_aberta(a)
     if not a:
         a = Apuracao(empresa_id=eid, competencia=mes)
         db.add(a)
@@ -189,6 +285,11 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         raise HTTPException(400, "Salve a apuração antes de enviar ao SERPRO")
     if a.situacao == "transmitida" and pedido.transmitir:
         raise HTTPException(400, "Esta competência já foi transmitida")
+    if pedido.transmitir and not a.ciencia_quebra:
+        from .analise import quebras_da_competencia
+        if quebras_da_competencia(db, e, a.competencia):
+            raise HTTPException(400, "Há quebra de sequência nas notas desta competência. "
+                                     "Importe as notas que faltam ou dê ciência no Painel de auditoria antes de transmitir.")
     det = json.loads(a.detalhes_json)
     meses = meses_rbt12(db, e, a.competencia)
     anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
@@ -221,6 +322,9 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         from .empresas import gravar_historico
         gravar_historico(db, e.id, a.competencia, {"receita": a.receita_mes})
     a.situacao = "transmitida" if pedido.transmitir else "calculada_serpro"
+    if pedido.transmitir:
+        # Transmitida: valores congelados (a alteração passa a ser por retificação)
+        a.fechada, a.fechada_em = True, a.fechada_em or datetime.now(timezone.utc)
     dados = resp.get("dados") if isinstance(resp.get("dados"), dict) else {}
     if dados.get("idDeclaracao"):
         a.numero_declaracao = str(dados["idDeclaracao"])
