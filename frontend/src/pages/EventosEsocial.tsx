@@ -3,6 +3,7 @@ import { AlertTriangle, Building2, CheckCircle2, CloudDownload, Download, FileCo
 import { api, baixar, fmtComp, fmtData } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import QuadrosEsocial from "../components/QuadrosEsocial";
 
 type Item = {
   tipo: string; referencia: string; descricao: string; pendencias: string[];
@@ -29,6 +30,7 @@ export default function EventosEsocial() {
   const [buscando, setBuscando] = useState(false);
   const [resultado, setResultado] = useState<{ titulo: string; linhas: string[] } | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
+  const [aba, setAba] = useState<"envio" | "eventos">("envio");
 
   const carregar = useCallback(async () => {
     if (!empresa || todas) { setDados(null); return; }
@@ -93,19 +95,28 @@ export default function EventosEsocial() {
   return (
     <>
       <Cabecalho sobretitulo="Trabalhista" titulo="Eventos e-Social"
-        subtitulo="Confira o que falta preencher, gere o XML dos eventos (leiaute S-1.3) e importe cadastros que já estão no e-Social."
+        subtitulo="Acompanhe o envio ao e-Social em 3 fases, confira o que falta preencher, gere o XML dos eventos (leiaute S-1.3) e importe cadastros que já estão no e-Social."
         acoes={<>
           <input ref={arquivo} type="file" accept=".xml,.zip" hidden onChange={(e) => importar(e.target.files)} />
           <Botao variante="secundario" icone={<FileUp className="h-4 w-4" />} carregando={importando} onClick={() => arquivo.current?.click()}
             title="XML ou ZIP baixado do e-Social (S-1000, S-1005, S-1010, S-1020, S-2300)">Importar XML</Botao>
           {dados && <Botao variante="secundario" icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarNoEsocial}
             title={`Busca S-1005, S-1010 e S-1020 pelo webservice de download (consultas hoje: ${dados.consultas_hoje}/${dados.limite_diario})`}>Buscar no e-Social</Botao>}
-          {dados && <Botao variante="secundario" icone={<Download className="h-4 w-4" />} disabled={!gerados}
+          {dados && aba === "eventos" && <Botao variante="secundario" icone={<Download className="h-4 w-4" />} disabled={!gerados}
             onClick={() => baixar(`/api/trabalhista/eventos/${empresa!.id}/zip?competencia=${comp}`, `esocial_${empresa!.codigo || empresa!.cnpj}_${comp}.zip`)}>Baixar ZIP</Botao>}
-          {dados && <Botao icone={<FileCode className="h-4 w-4" />} carregando={gerando === "todos"} disabled={!prontos} onClick={() => gerar()}>Gerar XML ({prontos})</Botao>}
+          {dados && aba === "eventos" && <Botao icone={<FileCode className="h-4 w-4" />} carregando={gerando === "todos"} disabled={!prontos} onClick={() => gerar()}>Gerar XML ({prontos})</Botao>}
         </>} />
 
-      {(!empresa || todas) ? (
+      <div className="mb-4 flex gap-1 border-b border-slate-200">
+        {([["envio", "Acompanhamento do envio"], ["eventos", "Eventos da empresa"]] as const).map(([id, rot]) => (
+          <button key={id} onClick={() => setAba(id)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${aba === id ? "border-marca-500 text-marca-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>{rot}</button>
+        ))}
+      </div>
+
+      {aba === "envio" ? (
+        <QuadrosEsocial comp={comp} empresaId={empresa && !todas ? empresa.id : null} aoMudar={() => { if (empresa && !todas) carregar().catch(() => {}); }} />
+      ) : (!empresa || todas) ? (
         <Cartao><Vazio icone={<Building2 className="h-6 w-6" />} titulo="Escolha uma empresa" texto="Selecione a empresa no alto da tela para ver os eventos do e-Social dela. A importação de XML funciona com todas as empresas." /></Cartao>
       ) : !dados ? (
         <div className="flex justify-center py-14"><Loader2 className="h-6 w-6 animate-spin text-marca-500" /></div>
@@ -156,8 +167,8 @@ export default function EventosEsocial() {
           <div className="flex gap-2.5 rounded-xl border border-marca-100 bg-marca-50/60 px-4 py-3 text-xs text-marca-800">
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="space-y-1">
-              <p><b>Envio ao e-Social:</b> nesta versão o sistema gera e assina os XML (validados contra os esquemas oficiais do leiaute S-1.3). A transmissão direta pelo webservice (lote assíncrono com o certificado e a consulta do recibo) fica para a próxima etapa; por enquanto envie os XML pelo seu transmissor.</p>
-              <p><b>Ordem de envio:</b> S-1000 → S-1005 → S-1010 → S-1020 → S-2300 → S-1200 → S-1210 → S-1299 (o ZIP já vem nessa ordem).</p>
+              <p><b>Envio ao e-Social:</b> na aba <b>Acompanhamento do envio</b> o sistema assina e transmite os eventos pelo webservice (lote assíncrono com o certificado configurado em Configurações › e-Social) e consulta o retorno com o recibo ou o erro de cada evento. Aqui você ainda pode gerar e baixar os XML para conferir ou enviar por outro transmissor.</p>
+              <p><b>Ordem de envio:</b> Fase 1 (S-1000, depois S-1005, S-1010 e S-1020) → Fase 2 (S-2300) → Fase 3 (S-1200 e S-1210, depois S-1299). O ZIP já vem nessa ordem.</p>
               <p><b>Importar do e-Social:</b> "Importar XML" lê o XML/ZIP baixado no portal ou por outro sistema. "Buscar no e-Social" usa o download cirúrgico com o certificado do escritório (S-1005, S-1010 e S-1020; até {dados.limite_diario} consultas por dia e nenhuma do dia 1 ao dia 7).</p>
             </div>
           </div>

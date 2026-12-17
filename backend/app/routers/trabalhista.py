@@ -11,11 +11,12 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..db import get_db
-from ..models import (ConfigIntegra, Empresa, EmpresaSocio, EsocialEvento, EsocialLotacao, EsocialRubrica, ProLabore,
-                      na_competencia, utc)
-from ..security import decifra, usuario_atual
+from ..models import (Certificado, Empresa, EmpresaSocio, EsocialEvento, EsocialLotacao, EsocialLote, EsocialRubrica,
+                      ProLabore, na_competencia, utc)
+from ..security import decifra, somente_admin, usuario_atual
+from ..services import esocial_config
+from ..services import esocial_envio as envio
 from ..services import esocial_eventos as ev
 from ..services.certificados import contexto_ssl, pem_chave_e_cert
 from ..services.esocial import ClienteEsocial, ErroEsocial, LIMITE_DIARIO, assinar, bloqueio_calendario
@@ -40,8 +41,9 @@ def _empresa(db: Session, eid: int) -> Empresa:
     return e
 
 
-def _amb() -> int:
-    return 2 if get_settings().ambiente == "homologacao" else 1
+def _amb(db: Session) -> int:
+    """tpAmb dos eventos: 1 Produção | 2 Produção restrita (Configurações > e-Social)."""
+    return esocial_config.ambiente(db)
 
 
 # ======================= Pró-labore =======================
@@ -360,11 +362,7 @@ def lotacao_padrao(d: PedidoPadrao, db: Session = Depends(get_db)):
 
 # ======================= Eventos do e-Social =======================
 def _certificado(db: Session, e: Empresa):
-    cert = e.certificado
-    if cert is None:
-        cfg = db.scalar(select(ConfigIntegra))
-        cert = cfg.certificado if cfg else None
-    return cert
+    return esocial_config.certificado(db, e)
 
 
 def _assinador(db: Session, e: Empresa):
@@ -385,7 +383,7 @@ def _falta_lotacao(seq=1):
 
 def _itens(db: Session, e: Empresa, comp: date) -> list[dict]:
     """Eventos que a empresa precisa no e-Social, com o que falta preencher."""
-    amb = _amb()
+    amb = _amb(db)
     rubricas = list(db.scalars(select(EsocialRubrica).where(EsocialRubrica.ativa.is_(True)).order_by(EsocialRubrica.codigo)))
     lotacoes = list(db.scalars(select(EsocialLotacao).where(EsocialLotacao.empresa_id == e.id).order_by(EsocialLotacao.codigo)))
     socios = [s for s in e.socios if s.tem_pro_labore]
@@ -440,7 +438,7 @@ def listar_eventos(eid: int, competencia: str, db: Session = Depends(get_db)):
                       "pendencias": pend, "ultimo": _evt_json(_ultimo_evento(db, e.id, it["tipo"], it["referencia"]))})
     cert = _certificado(db, e)
     return {"empresa_id": e.id, "competencia": competencia, "eventos": saida,
-            "certificado": cert.descricao if cert else None, "ambiente": "Produção restrita" if _amb() == 2 else "Produção",
+            "certificado": cert.descricao if cert else None, "ambiente": esocial_config.ambiente_nome(_amb(db)),
             "consultas_hoje": _usadas(db, date.today()), "limite_diario": LIMITE_DIARIO}
 
 
@@ -536,7 +534,7 @@ def buscar_esocial(eid: int, db: Session = Depends(get_db)):
         raise HTTPException(400, f"O certificado {cert.descricao} está vencido")
     pfx, senha = decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode()
     chave, cert_pem = pem_chave_e_cert(pfx, senha)
-    cli = ClienteEsocial(contexto_ssl(pfx, senha), chave, cert_pem, get_settings().ambiente)
+    cli = ClienteEsocial(contexto_ssl(pfx, senha), chave, cert_pem, "homologacao" if _amb(db) == 2 else "producao")
     usadas, respostas = 0, []
     try:
         ids = []
@@ -560,3 +558,327 @@ def buscar_esocial(eid: int, db: Session = Depends(get_db)):
     r["consultas"] = usadas
     db.commit()
     return r
+
+
+# ======================= Envio pelo webservice (v0.15.0) =======================
+class DadosConfigEsocial(BaseModel):
+    ambiente: int = 1
+    certificado_id: int | None = None
+    usar_cert_empresa: bool = True
+
+
+@router.get("/esocial-config")
+def ver_config_esocial(db: Session = Depends(get_db)):
+    return esocial_config.ler(db)
+
+
+@router.put("/esocial-config", dependencies=[Depends(somente_admin)])
+def salvar_config_esocial(d: DadosConfigEsocial, db: Session = Depends(get_db)):
+    if d.ambiente not in (1, 2):
+        raise HTTPException(400, "Ambiente inválido: 1 Produção ou 2 Produção restrita")
+    if d.certificado_id and not db.get(Certificado, d.certificado_id):
+        raise HTTPException(400, "Certificado não encontrado")
+    esocial_config.gravar(db, d.ambiente, d.certificado_id, d.usar_cert_empresa)
+    db.commit()
+    return esocial_config.ler(db)
+
+
+ACEITOS = ("aceito", "importado")
+
+
+def _ocorr(texto: str | None) -> list[dict]:
+    import json
+    try:
+        return json.loads(texto) if texto else []
+    except ValueError:
+        return []
+
+
+def _estado_item(it: dict, evts: list[EsocialEvento]) -> dict:
+    """Situação de um evento da empresa no envio: aceito | enviado | rejeitado | pendente | pronto."""
+    aceito = next((x for x in reversed(evts) if x.situacao in ACEITOS), None)
+    envio = next((x for x in reversed(evts) if x.situacao in ("enviado", "aceito", "rejeitado")), None)
+    base = {"tipo": it["tipo"], "referencia": it["referencia"], "descricao": it["descricao"],
+            "pendencias": it["pendencias"], "recibo": None, "erro": None, "ocorrencias": [], "enviado_em": None}
+    if aceito:
+        return {**base, "situacao": "aceito", "recibo": aceito.recibo,
+                "importado": aceito.situacao == "importado", "enviado_em": utc(aceito.enviado_em) if aceito.enviado_em else None}
+    if envio and envio.situacao == "enviado":
+        return {**base, "situacao": "enviado", "enviado_em": utc(envio.enviado_em) if envio.enviado_em else None}
+    if envio and envio.situacao == "rejeitado":
+        return {**base, "situacao": "rejeitado", "erro": envio.desc_resposta, "cd_resposta": envio.cd_resposta,
+                "ocorrencias": _ocorr(envio.ocorrencias), "enviado_em": utc(envio.enviado_em) if envio.enviado_em else None}
+    return {**base, "situacao": "pendente" if it["pendencias"] else "pronto"}
+
+
+def _itens_com_pendencias(db: Session, e: Empresa, comp: date) -> list[dict]:
+    itens = _itens(db, e, comp)
+    for it in itens:
+        try:
+            it["montar"]()
+            it["pendencias"] = []
+        except ev.Pendencias as p:
+            it["pendencias"] = p.itens
+    return itens
+
+
+def _liberados(estados: list[dict]) -> list[dict]:
+    """Eventos que podem ir no próximo lote: prontos (ou rejeitados já corrigidos) cujos eventos
+    de que dependem (ex.: S-1005 depende do S-1000) já foram aceitos."""
+    aceitos = {x["tipo"] for x in estados if x["situacao"] == "aceito"}
+    por_tipo: dict[str, list[dict]] = {}
+    for x in estados:
+        por_tipo.setdefault(x["tipo"], []).append(x)
+    saida = []
+    for x in estados:
+        if x["situacao"] not in ("pronto", "rejeitado") or x["pendencias"]:
+            continue
+        deps = [t for t in envio.DEPENDE.get(x["tipo"], []) if t in por_tipo]
+        if all(all(y["situacao"] == "aceito" for y in por_tipo[t]) for t in deps) and \
+                all(t in aceitos for t in deps if t == "S-1000"):
+            saida.append(x)
+    return saida
+
+
+SEM_EVENTOS = {2: 'Nenhum sócio com "Tem pró-labore?" = Sim', 3: "Nenhum pró-labore gerado nesta competência"}
+
+
+def _fases_empresa(db: Session, e: Empresa, comp: date) -> dict:
+    itens = _itens_com_pendencias(db, e, comp)
+    todos = list(db.scalars(select(EsocialEvento).where(EsocialEvento.empresa_id == e.id).order_by(EsocialEvento.id)))
+    por_chave: dict[tuple, list[EsocialEvento]] = {}
+    for x in todos:
+        por_chave.setdefault((x.tipo, x.referencia), []).append(x)
+    lotes = list(db.scalars(select(EsocialLote).where(EsocialLote.empresa_id == e.id).order_by(EsocialLote.id.desc())))
+    fases = {}
+    for f in (1, 2, 3):
+        estados = [_estado_item(it, por_chave.get((it["tipo"], it["referencia"][:60]), []))
+                   for it in itens if envio.FASE_DO_TIPO.get(it["tipo"]) == f]
+        n = {k: sum(1 for x in estados if x["situacao"] == k) for k in ("aceito", "enviado", "rejeitado", "pendente", "pronto")}
+        lote = next((l for l in lotes if l.fase == f and (f != 3 or l.competencia == comp)), None)
+        anterior = [fases[g]["status"] for g in range(1, f)]
+        if not estados:
+            st, txt = "sem_eventos", SEM_EVENTOS.get(f, "Nada a enviar")
+        elif n["rejeitado"]:
+            st, txt = "erro", f"{n['rejeitado']} evento(s) com erro no e-Social. Corrija e envie de novo."
+        elif n["enviado"]:
+            st, txt = "processando", f"{n['enviado']} evento(s) aguardando o processamento do e-Social"
+        elif n["aceito"] == len(estados):
+            st, txt = "concluido", f"{n['aceito']} evento(s) aceito(s)"
+        elif any(a not in ("concluido", "sem_eventos") for a in anterior):
+            g = next(i + 1 for i, a in enumerate(anterior) if a not in ("concluido", "sem_eventos"))
+            st, txt = "bloqueado", f"Aguardando a Fase {g} ser concluída"
+        elif n["pendente"]:
+            lib = _liberados(estados)
+            st, txt = "pendente", f"{n['pendente']} evento(s) com cadastro incompleto"
+            if lib:
+                txt += "; já pode enviar: " + ", ".join(sorted({x['tipo'] for x in lib}))
+        else:
+            lib = _liberados(estados)
+            if lib:
+                st, txt = "pronto", f"{len(lib)} evento(s) pronto(s) para enviar: " + ", ".join(sorted({x['tipo'] for x in lib}))
+            else:
+                st, txt = "aguardando", "Aguardando o e-Social aceitar os eventos anteriores"
+        pode = st in ("pronto", "erro", "pendente") and bool(_liberados(estados))
+        fases[f] = {"status": st, "texto": txt, "contagem": n, "eventos": estados, "pode_enviar": pode,
+                    "lote": None if not lote else {
+                        "id": lote.id, "protocolo": lote.protocolo, "situacao": lote.situacao,
+                        "cd_resposta": lote.cd_resposta, "desc_resposta": lote.desc_resposta,
+                        "ocorrencias": _ocorr(lote.ocorrencias), "eventos": lote.eventos,
+                        "enviado_em": utc(lote.enviado_em), "consultado_em": utc(lote.consultado_em) if lote.consultado_em else None}}
+    return fases
+
+
+@router.get("/fases")
+def acompanhamento_fases(competencia: str, empresa_id: int | None = None, db: Session = Depends(get_db)):
+    """Quadros do envio ao e-Social: status das 3 fases de cada empresa na competência."""
+    comp = _comp(competencia)
+    q = select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.codigo, Empresa.razao_social)
+    if empresa_id:
+        q = q.where(Empresa.id == empresa_id)
+    empresas = []
+    for e in db.scalars(q):
+        cert = _certificado(db, e)
+        empresas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+                         "certificado": cert.descricao if cert else None,
+                         "certificado_ok": esocial_config.certificado_valido(cert),
+                         "fases": _fases_empresa(db, e, comp)})
+    return {"competencia": competencia, "config": esocial_config.ler(db),
+            "fases": [{"fase": f, "titulo": t, "subtitulo": s, "eventos": tipos} for f, (t, s, tipos) in envio.FASES.items()],
+            "empresas": empresas}
+
+
+def cliente_envio(ssl_ctx, ambiente: int) -> envio.ClienteEnvio:
+    """Ponto único de criação do cliente (os testes trocam por um transporte simulado)."""
+    return envio.ClienteEnvio(ssl_ctx, ambiente)
+
+
+def _conexao(db: Session, e: Empresa):
+    cert = _certificado(db, e)
+    if cert is None:
+        raise HTTPException(400, "Sem certificado para transmitir: escolha o certificado do escritório em "
+                                 "Configurações > e-Social ou cadastre o da empresa")
+    if not esocial_config.certificado_valido(cert):
+        raise HTTPException(400, f"O certificado {cert.descricao} está vencido")
+    pfx, senha = decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode()
+    doc = "".join(ch for ch in (cert.documento or "") if ch.isdigit())
+    if len(doc) not in (11, 14):
+        raise HTTPException(400, f"O certificado {cert.descricao} não tem CNPJ/CPF do titular (transmissor)")
+    return contexto_ssl(pfx, senha), pem_chave_e_cert(pfx, senha), doc
+
+
+def _enviar_fase(db: Session, e: Empresa, comp: date, fase: int) -> dict:
+    import json
+    estado = _fases_empresa(db, e, comp)
+    st = estado[fase]
+    if st["status"] in ("bloqueado", "sem_eventos", "concluido", "processando"):
+        raise HTTPException(400, st["texto"])
+    liberados = {(x["tipo"], x["referencia"]) for x in _liberados(st["eventos"])}
+    if not liberados:
+        raise HTTPException(400, "Nenhum evento liberado para enviar: complete o cadastro (pendências) ou aguarde "
+                                 "o e-Social aceitar os eventos anteriores")
+    ssl_ctx, (chave, cert_pem), transmissor = _conexao(db, e)
+    amb = _amb(db)
+    novos: list[tuple[EsocialEvento, bytes]] = []
+    for seq, it in enumerate(_itens(db, e, comp), start=1):
+        if (it["tipo"], it["referencia"]) not in liberados:
+            continue
+        evt: ev.Evento = it["montar"](seq)
+        xml = assinar(evt.xml, chave, cert_pem)
+        x = EsocialEvento(empresa_id=e.id, tipo=evt.tipo, referencia=it["referencia"][:60], descricao=it["descricao"][:200],
+                          competencia=evt.competencia, id_evento=evt.id_evento, xml=xml.decode(), assinado=True)
+        db.add(x)
+        novos.append((x, xml))
+    grupo = envio.GRUPO[novos[0][0].tipo]
+    cli = cliente_envio(ssl_ctx, amb)
+    agora = datetime.now(timezone.utc)
+    protocolos, erros = [], []
+    try:
+        for i in range(0, len(novos), envio.MAX_EVENTOS):
+            parte = novos[i:i + envio.MAX_EVENTOS]
+            lote = EsocialLote(empresa_id=e.id, fase=fase, grupo=grupo, competencia=comp if fase == 3 else None,
+                               ambiente=amb, eventos=len(parte), enviado_em=agora)
+            db.add(lote)
+            db.flush()
+            try:
+                r = cli.enviar(grupo, ev.raiz(e.cnpj), transmissor, [(x.id_evento, xml) for x, xml in parte])
+                cd, desc, oc, prot = r.cd_resposta, r.desc_resposta, r.ocorrencias, r.protocolo
+            except envio.ErroEnvio as ex:
+                cd, desc, oc, prot = None, str(ex), [], None
+            lote.cd_resposta, lote.desc_resposta, lote.ocorrencias = cd, desc, envio.ocorrencias_json(oc)
+            lote.protocolo = prot
+            ok = cd == "201" and prot
+            lote.situacao = "enviado" if ok else "erro"
+            for x, _ in parte:
+                x.lote_id, x.enviado_em = lote.id, agora
+                if ok:
+                    x.situacao = "enviado"
+                else:
+                    x.situacao, x.cd_resposta = "rejeitado", cd
+                    x.desc_resposta = f"Lote recusado pelo e-Social: {desc}" if cd else desc
+                    x.ocorrencias = json.dumps(oc, ensure_ascii=False) if oc else None
+            if ok:
+                protocolos.append(prot)
+            else:
+                erros.append(f"{cd} - {desc}" if cd else desc)
+    finally:
+        cli.close()
+    db.commit()
+    if erros:
+        return {"ok": False, "mensagem": "Lote recusado: " + "; ".join(erros), "protocolos": protocolos, "eventos": len(novos)}
+    return {"ok": True, "mensagem": f"{len(novos)} evento(s) enviado(s). Protocolo {', '.join(protocolos)}. "
+                                    "Consulte o retorno em alguns segundos.", "protocolos": protocolos, "eventos": len(novos)}
+
+
+class PedidoEnvio(BaseModel):
+    competencia: str
+    empresas: list[int]
+
+
+@router.post("/fases/{fase}/enviar")
+def enviar_fase(fase: int, d: PedidoEnvio, db: Session = Depends(get_db)):
+    """Gera, assina e envia ao e-Social os eventos liberados da fase, empresa por empresa."""
+    if fase not in envio.FASES:
+        raise HTTPException(404, "Fase inexistente")
+    comp = _comp(d.competencia)
+    resultados = []
+    for eid in d.empresas:
+        e = db.get(Empresa, eid)
+        if not e:
+            continue
+        try:
+            r = _enviar_fase(db, e, comp, fase)
+        except HTTPException as ex:
+            db.rollback()
+            r = {"ok": False, "mensagem": str(ex.detail)}
+        resultados.append({"empresa_id": e.id, "razao_social": e.razao_social, **r})
+    return {"enviados": sum(1 for r in resultados if r["ok"]), "erros": sum(1 for r in resultados if not r["ok"]),
+            "resultados": resultados}
+
+
+def _consultar_lote(db: Session, lote: EsocialLote, cli: envio.ClienteEnvio) -> str:
+    import json
+    r = cli.consultar(lote.protocolo)
+    agora = datetime.now(timezone.utc)
+    lote.consultado_em = agora
+    if r.aguardando:
+        return "aguardando"
+    lote.cd_resposta, lote.desc_resposta = r.cd_resposta, r.desc_resposta
+    lote.ocorrencias = envio.ocorrencias_json(r.ocorrencias)
+    evts = list(db.scalars(select(EsocialEvento).where(EsocialEvento.lote_id == lote.id)))
+    if r.cd_resposta not in envio.LOTE_OK:
+        lote.situacao = "erro"
+        for x in evts:
+            x.situacao, x.cd_resposta, x.processado_em = "rejeitado", r.cd_resposta, agora
+            x.desc_resposta = f"Lote com erro no e-Social: {r.cd_resposta} - {r.desc_resposta}"
+            x.ocorrencias = envio.ocorrencias_json(r.ocorrencias)
+        return "erro"
+    lote.situacao = "processado"
+    por_id = {x.id_evento: x for x in evts}
+    for rv in r.eventos:
+        x = por_id.pop(rv.id_evento, None)
+        if not x:
+            continue
+        x.processado_em, x.cd_resposta, x.desc_resposta = agora, rv.cd_resposta, rv.desc_resposta
+        x.ocorrencias = json.dumps(rv.ocorrencias, ensure_ascii=False) if rv.ocorrencias else None
+        if rv.aceito:
+            x.situacao, x.recibo = "aceito", rv.recibo
+        else:
+            x.situacao = "rejeitado"
+    for x in por_id.values():  # o e-Social não devolveu o retorno deste evento
+        x.situacao, x.processado_em = "rejeitado", agora
+        x.desc_resposta = "O e-Social processou o lote, mas não devolveu o retorno deste evento. Envie de novo."
+    return "processado"
+
+
+class PedidoConsulta(BaseModel):
+    empresas: list[int] | None = None
+
+
+@router.post("/fases/consultar")
+def consultar_retornos(d: PedidoConsulta, db: Session = Depends(get_db)):
+    """Consulta no e-Social o retorno dos lotes enviados que ainda aguardam processamento."""
+    q = select(EsocialLote).where(EsocialLote.situacao == "enviado", EsocialLote.protocolo.is_not(None))
+    if d.empresas:
+        q = q.where(EsocialLote.empresa_id.in_(d.empresas))
+    lotes = list(db.scalars(q.order_by(EsocialLote.id)))
+    cont = {"processado": 0, "aguardando": 0, "erro": 0}
+    mensagens = []
+    clientes: dict[tuple, envio.ClienteEnvio] = {}
+    try:
+        for lote in lotes:
+            e = db.get(Empresa, lote.empresa_id)
+            try:
+                chave = (e.id if e.certificado is not None else 0, lote.ambiente)
+                if chave not in clientes:
+                    ssl_ctx, _, _ = _conexao(db, e)
+                    clientes[chave] = cliente_envio(ssl_ctx, lote.ambiente)
+                cont[_consultar_lote(db, lote, clientes[chave])] += 1
+            except (HTTPException, envio.ErroEnvio) as ex:
+                cont["erro"] += 1
+                mensagens.append(f"{e.razao_social}: {getattr(ex, 'detail', None) or ex}")
+            db.commit()
+    finally:
+        for c in clientes.values():
+            c.close()
+    return {"lotes": len(lotes), **cont, "mensagens": mensagens}

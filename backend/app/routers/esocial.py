@@ -11,9 +11,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..db import get_db
-from ..models import ConfigIntegra, Empresa, ReceitaHistorica, na_competencia, utc
+from ..models import Empresa, ReceitaHistorica, na_competencia, utc
 from ..security import decifra, usuario_atual
 from ..services import configuracoes, planilhas
 from ..services.certificados import contexto_ssl, pem_chave_e_cert
@@ -132,17 +131,16 @@ def consultar(eid: int, competencia: str, db: Session = Depends(get_db)):
     bloqueio = bloqueio_calendario(hoje)
     if bloqueio:
         raise HTTPException(400, bloqueio)
-    cert = e.certificado
-    if cert is None:
-        cfg = db.scalar(select(ConfigIntegra))
-        cert = cfg.certificado if cfg else None
+    from ..services import esocial_config
+    cert = esocial_config.certificado(db, e)
     if cert is None:
         raise HTTPException(400, "Cadastre o certificado do escritório em Configurações > Escritório")
     if utc(cert.validade) < datetime.now(timezone.utc):
         raise HTTPException(400, f"O certificado {cert.descricao} está vencido")
     pfx, senha = decifra(cert.pfx_cripto), decifra(cert.senha_cripto).decode()
     chave, cert_pem = pem_chave_e_cert(pfx, senha)
-    cli = ClienteEsocial(contexto_ssl(pfx, senha), chave, cert_pem, get_settings().ambiente)
+    cli = ClienteEsocial(contexto_ssl(pfx, senha), chave, cert_pem,
+                         "homologacao" if esocial_config.ambiente(db) == 2 else "producao")
     try:
         f = cli.folha(e.cnpj, comp)
     except ErroEsocial as ex:

@@ -14,7 +14,7 @@ type Calculo = { rbt12: string; receita_mes: string; valor_das: string; parcelas
 type Salva = {
   situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string; numero_declaracao?: string | null;
   das_gerado_em?: string | null; fechada: boolean; fechada_em?: string | null; ciencia_quebra: boolean;
-  exige_retificadora: boolean; pgdas_valor?: string | null; erro_etapa?: string | null; erro_msg?: string | null;
+  exige_retificadora: boolean; pgdas_valor?: string | null; erro_etapa?: string | null; erro_msg?: string | null; erro_em?: string | null;
 };
 type Mes = { competencia: string; receita: string; folha: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
 type ItemAuditoria = { id: string; titulo: string; status: "ok" | "atencao" | "erro"; detalhe: string; acao: string | null };
@@ -140,6 +140,8 @@ export default function Apuracao() {
   const transmitida = s?.situacao === "transmitida";
   const fechada = !!s?.fechada;
   const quebraPendente = previa?.auditoria.some((a) => a.id === "quebra" && a.status === "erro");
+  // v0.15.0: o último erro fica registrado na etapa em que aconteceu
+  const erroDa = (etapa: string): ErroEtapa => (s?.erro_etapa === etapa && s.erro_msg ? { msg: s.erro_msg, em: s.erro_em } : null);
   const anexos = [...new Set((c?.parcelas ?? []).map((p) => p.anexo))];
   const parcelas = (c?.parcelas ?? []).filter((p) => aba === "geral" || p.anexo === aba);
   const somar = (campo: (p: Parcela) => number) => parcelas.reduce((t, p) => t + campo(p), 0);
@@ -307,11 +309,11 @@ export default function Apuracao() {
             <PainelAuditoria itens={previa!.auditoria} onCiencia={ciencia} ocupado={ocupado} onConsultar={consultarPgdas} onIr={(d) => navegar(d === "/fator-r" ? `/fator-r?comp=${comp}` : d)} />
             <Cartao titulo="Etapas da competência" icone={<CheckCircle2 />}>
               <ol className="relative space-y-4 border-l-2 border-slate-100 pl-5">
-                <Passo feito={!!s} titulo="Apurar" texto={s ? `Salva em ${new Date(s.atualizado_em.endsWith("Z") || s.atualizado_em.includes("+") ? s.atualizado_em : s.atualizado_em + "Z").toLocaleDateString("pt-BR")}` : "Calcule e salve a prévia"} />
-                <Passo feito={fechada} titulo="Fechar" texto={fechada ? "Valores congelados" : "Congela notas e valores"} />
-                <Passo feito={s?.situacao === "calculada_serpro" || transmitida} titulo="Conferir no PGDAS-D" texto="Cálculo oficial sem transmitir" />
-                <Passo feito={transmitida} titulo="Transmitir" texto={transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: quebra de sequência" : "Entrega oficial"} alerta={!transmitida && !!quebraPendente} />
-                <Passo feito={!!s?.das_gerado_em} titulo="Gerar DAS" texto={s?.das_gerado_em ? "Guia gerada" : "Baixar a guia em PDF"} />
+                <Passo feito={!!s} titulo="Apurar" texto={s ? `Salva em ${dataLocal(s.atualizado_em).toLocaleDateString("pt-BR")}` : "Calcule e salve a prévia"} erro={erroDa("apurar")} />
+                <Passo feito={fechada} titulo="Fechar" texto={fechada ? "Valores congelados" : "Congela notas e valores"} erro={erroDa("fechar")} />
+                <Passo feito={s?.situacao === "calculada_serpro" || transmitida} titulo="Conferir no PGDAS-D" texto="Cálculo oficial sem transmitir" erro={erroDa("serpro")} />
+                <Passo feito={transmitida} titulo="Transmitir" texto={transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: quebra de sequência" : "Entrega oficial"} alerta={!transmitida && !!quebraPendente} erro={erroDa("transmitir")} />
+                <Passo feito={!!s?.das_gerado_em} titulo="Gerar DAS" texto={s?.das_gerado_em ? "Guia gerada" : "Baixar a guia em PDF"} erro={erroDa("das")} />
               </ol>
             </Cartao>
             <p className="px-1 text-xs text-slate-400">A prévia segue a LC 123/2006. O valor oficial é sempre o calculado pelo PGDAS-D.</p>
@@ -387,14 +389,28 @@ function PainelAuditoria({ itens, onCiencia, onConsultar, ocupado, onIr }: { ite
   );
 }
 
-function Passo({ feito, titulo, texto, alerta }: { feito: boolean; titulo: string; texto: string; alerta?: boolean }) {
+/** Datas do backend sem fuso vêm em UTC. */
+function dataLocal(d: string) {
+  return new Date(d.endsWith("Z") || d.includes("+") ? d : d + "Z");
+}
+
+type ErroEtapa = { msg: string; em?: string | null } | null;
+
+function Passo({ feito, titulo, texto, alerta, erro }: { feito: boolean; titulo: string; texto: string; alerta?: boolean; erro?: ErroEtapa }) {
+  const vermelho = !!erro || alerta;
   return (
     <li className="relative">
-      <span className={`absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white ${feito ? "bg-emerald-500" : alerta ? "bg-rose-500" : "bg-slate-200"}`}>
-        {feito && <CheckCircle2 className="h-3 w-3 text-white" />}
+      <span className={`absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white ${erro ? "bg-rose-500" : feito ? "bg-emerald-500" : vermelho ? "bg-rose-500" : "bg-slate-200"}`}>
+        {erro ? <CircleX className="h-3 w-3 text-white" /> : feito && <CheckCircle2 className="h-3 w-3 text-white" />}
       </span>
-      <p className={`text-sm font-medium ${feito ? "text-slate-800" : "text-slate-500"}`}>{titulo}</p>
+      <p className={`text-sm font-medium ${erro ? "text-rose-700" : feito ? "text-slate-800" : "text-slate-500"}`}>{titulo}</p>
       <p className={`text-xs ${alerta ? "text-rose-600" : "text-slate-400"}`}>{texto}</p>
+      {erro && (
+        <div className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
+          <p className="font-semibold">Erro{erro.em ? ` em ${dataLocal(erro.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</p>
+          <p className="mt-0.5 whitespace-pre-line break-words leading-relaxed">{erro.msg}</p>
+        </div>
+      )}
     </li>
   );
 }

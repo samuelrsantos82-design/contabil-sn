@@ -258,6 +258,34 @@ class EsocialEvento(Base):
     situacao: Mapped[str] = mapped_column(String(12), default="gerado")
     recibo: Mapped[str | None] = mapped_column(String(40))
     gerado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    # v0.15.0: envio pelo webservice (lote, retorno do processamento e ocorrências em JSON)
+    lote_id: Mapped[int | None] = mapped_column(ForeignKey("esocial_lotes.id", ondelete="SET NULL"), index=True)
+    enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cd_resposta: Mapped[str | None] = mapped_column(String(6))
+    desc_resposta: Mapped[str | None] = mapped_column(Text)
+    ocorrencias: Mapped[str | None] = mapped_column(Text)
+
+
+class EsocialLote(Base):
+    """v0.15.0: lote de eventos enviado ao e-Social pelo webservice (EnviarLoteEventos).
+    fase: 1 (S-1000 e tabelas), 2 (S-2300) ou 3 (periódicos); grupo do lote: 1 tabelas,
+    2 não periódicos, 3 periódicos. situacao: enviado (aguardando processamento) | processado | erro."""
+    __tablename__ = "esocial_lotes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    fase: Mapped[int] = mapped_column(Integer)
+    grupo: Mapped[int] = mapped_column(Integer)
+    competencia: Mapped[date | None] = mapped_column(Date)
+    ambiente: Mapped[int] = mapped_column(Integer, default=1)
+    protocolo: Mapped[str | None] = mapped_column(String(40))
+    situacao: Mapped[str] = mapped_column(String(12), default="enviado")
+    cd_resposta: Mapped[str | None] = mapped_column(String(6))
+    desc_resposta: Mapped[str | None] = mapped_column(Text)
+    ocorrencias: Mapped[str | None] = mapped_column(Text)
+    eventos: Mapped[int] = mapped_column(Integer, default=0)
+    enviado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Configuracao(Base):
@@ -346,9 +374,11 @@ class Apuracao(Base):
     resposta_serpro: Mapped[str | None] = mapped_column(Text)
     numero_declaracao: Mapped[str | None] = mapped_column(String(40))
     das_gerado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Último erro do SERPRO nesta competência: etapa (serpro | transmitir | das) e mensagem
+    # Último erro nas Etapas da competência: etapa (apurar | fechar | serpro | transmitir | das),
+    # mensagem e quando aconteceu (v0.15.0). Fica registrado até a etapa (ou uma seguinte) dar certo.
     erro_etapa: Mapped[str | None] = mapped_column(String(12))
     erro_msg: Mapped[str | None] = mapped_column(Text)
+    erro_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Fechada: valores e notas congelados (não recalcula até reabrir)
     fechada: Mapped[bool] = mapped_column(Boolean, default=False)
     fechada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -272,6 +272,6 @@ def emitir_das(db: Session, cliente, cnpj: str, eid: int, comp: date, novo: bool
         a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == comp))
         if a:
             a.das_gerado_em = datetime.now(timezone.utc)
-            a.erro_etapa = a.erro_msg = None
+            a.erro_etapa = a.erro_msg = a.erro_em = None
         db.commit()
         return doc, False
