@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Cnae, Empresa, EmpresaSocio, NotaFiscal, ReceitaHistorica, utc
 from ..security import usuario_atual
-from ..services import opencnpj, planilhas
+from ..services import cep as servico_cep, opencnpj, planilhas
 from ..services.classificacao import aplicar_em_empresa, preencher_empresa, socios_da_receita
 from ..services.ibge_cnae import formatar
 
@@ -56,12 +56,85 @@ def brl(v: Decimal) -> str:
     return f"R$ {t}"
 
 
+ESTADOS_CIVIS = ["Solteiro(a)", "Casado(a)", "Divorciado(a)", "União Estável"]
+RACAS_CORES = ["Indígena", "Parda", "Preta", "Branca", "Amarela", "Não Informada"]
+GRAUS_INSTRUCAO = ["Sem escolaridade", "Ensino Fundamental incompleto", "Ensino Fundamental completo",
+                   "Ensino Médio incompleto", "Ensino Médio completo", "Ensino Técnico", "Ensino Superior incompleto",
+                   "Ensino Superior completo", "Pós-graduação / Especialização", "Mestrado", "Doutorado"]
+UFS = {"AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+       "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO", "EX"}
+# Obrigatórios no cadastro do sócio (rótulo para a mensagem de erro)
+OBRIGATORIOS_SOCIO = {"cep": "CEP", "uf": "UF", "pais": "País", "data_nascimento": "Data de nascimento",
+                      "estado_civil": "Estado civil", "raca_cor": "Raça/Cor", "grau_instrucao": "Grau de instrução"}
+
+
 class Socio(BaseModel):
     cpf: str | None = None
     nome: str
     qualificacao: str | None = None
     responsavel_legal: bool = False
     valor_cotas: Decimal = Decimal(0)
+    cep: str | None = None
+    logradouro: str | None = None
+    numero: str | None = None
+    complemento: str | None = None
+    bairro: str | None = None
+    municipio: str | None = None
+    uf: str | None = None
+    pais: str | None = None
+    data_nascimento: date | None = None
+    estado_civil: str | None = None
+    raca_cor: str | None = None
+    grau_instrucao: str | None = None
+
+    @field_validator("logradouro", "numero", "complemento", "bairro", "municipio", "pais", mode="before")
+    @classmethod
+    def _v_texto(cls, v):
+        return " ".join(str(v or "").split()) or None
+
+    @field_validator("cep")
+    @classmethod
+    def _v_cep(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and len(v) != 8:
+            raise ValueError("CEP do sócio deve ter 8 dígitos")
+        return v or None
+
+    @field_validator("uf")
+    @classmethod
+    def _v_uf(cls, v):
+        v = (v or "").strip().upper()
+        if v and v not in UFS:
+            raise ValueError(f"UF do sócio inválida: {v}")
+        return v or None
+
+    @field_validator("estado_civil")
+    @classmethod
+    def _v_estado_civil(cls, v):
+        if v and v not in ESTADOS_CIVIS:
+            raise ValueError("Estado civil deve ser " + ", ".join(ESTADOS_CIVIS))
+        return v or None
+
+    @field_validator("raca_cor")
+    @classmethod
+    def _v_raca(cls, v):
+        if v and v not in RACAS_CORES:
+            raise ValueError("Raça/Cor deve ser " + ", ".join(RACAS_CORES))
+        return v or None
+
+    @field_validator("grau_instrucao")
+    @classmethod
+    def _v_grau(cls, v):
+        if v and v not in GRAUS_INSTRUCAO:
+            raise ValueError("Grau de instrução inválido")
+        return v or None
+
+    @field_validator("data_nascimento")
+    @classmethod
+    def _v_nasc(cls, v):
+        if v and (v > date.today() or v.year < 1900):
+            raise ValueError("Data de nascimento do sócio inválida")
+        return v
 
     @field_validator("cpf")
     @classmethod
@@ -91,6 +164,10 @@ def validar_quadro(socios: list[Socio], capital: Decimal | None) -> None:
     cpfs = [s.cpf for s in socios if s.cpf]
     if len(cpfs) != len(set(cpfs)):
         raise HTTPException(400, "Há sócios com o mesmo CPF")
+    for s in socios:
+        faltam = [rot for campo, rot in OBRIGATORIOS_SOCIO.items() if not getattr(s, campo)]
+        if faltam:
+            raise HTTPException(400, f"Sócio {s.nome}: preencha {', '.join(faltam)}")
     resp = [s for s in socios if s.responsavel_legal]
     if len(resp) > 1:
         raise HTTPException(400, "Só pode haver um responsável legal. Marque apenas um sócio.")
@@ -183,8 +260,7 @@ def publico(e: Empresa, db: Session | None = None):
                                     "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
                                     "responsavel_legal", "contador_id", "telefone", "email", "natureza_juridica",
                                     "cliente_desde", "capital_social", "observacao")}
-    d["socios"] = [{"id": s.id, "cpf": s.cpf, "nome": s.nome, "qualificacao": s.qualificacao,
-                    "responsavel_legal": s.responsavel_legal, "valor_cotas": s.valor_cotas} for s in e.socios]
+    d["socios"] = [{"id": s.id, **{c: getattr(s, c) for c in Socio.model_fields}} for s in e.socios]
     d["endereco_completo"] = endereco_completo(e)
     d["contador"] = {"id": e.contador.id, "nome": e.contador.nome, "crc": e.contador.crc} if e.contador else None
     d["ultima_importacao"] = utc(e.ultima_importacao)
@@ -258,6 +334,15 @@ def consultar_cnpj(cnpj: str, db: Session = Depends(get_db)):
         "cnaes": [{"codigo": c, "formatado": formatar(c), "descricao": desc or (db.get(Cnae, c).descricao if db.get(Cnae, c) else None),
                    "principal": p, **_classif(db, c)} for c, desc, p in d.cnaes],
     }
+
+
+@router.get("/consulta-cep/{cep}")
+def consultar_cep(cep: str):
+    """Endereço pelo CEP (ViaCEP, com BrasilAPI de reserva). Não grava."""
+    try:
+        return servico_cep.consultar(cep)
+    except servico_cep.ErroCep as ex:
+        raise HTTPException(404 if "não encontrado" in str(ex) else 400 if "dígitos" in str(ex) else 502, str(ex))
 
 
 @router.post("")

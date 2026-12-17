@@ -1,10 +1,22 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Briefcase, Building2, CheckCircle2, Landmark, Mail, NotebookPen, Phone, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
+import { AlertTriangle, Briefcase, Building2, CheckCircle2, ChevronDown, IdCard, Landmark, Mail, MapPin, NotebookPen, Phone, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
 import { api, brl, CnaeEmpresa, Contador, Empresa, fmtCnpj, Socio } from "../api";
 import { Botao, Campo, Selo, useAviso } from "./ui";
 import { SeloCnae } from "../pages/Empresas";
 
-type SocioForm = { cpf: string; nome: string; qualificacao: string; responsavel_legal: boolean; cotas: number; cpf_parcial?: string | null };
+type DadosPessoais = { cep: string; logradouro: string; numero: string; complemento: string; bairro: string; municipio: string; uf: string; pais: string;
+  data_nascimento: string; estado_civil: string; raca_cor: string; grau_instrucao: string };
+type SocioForm = DadosPessoais & { chave: string; cpf: string; nome: string; qualificacao: string; responsavel_legal: boolean; cotas: number; cpf_parcial?: string | null };
+const CAMPOS_PESSOAIS: (keyof DadosPessoais)[] = ["cep", "logradouro", "numero", "complemento", "bairro", "municipio", "uf", "pais", "data_nascimento", "estado_civil", "raca_cor", "grau_instrucao"];
+const OBRIGATORIOS: [keyof DadosPessoais, string][] = [["cep", "CEP"], ["uf", "UF"], ["pais", "País"], ["data_nascimento", "Data de nascimento"],
+  ["estado_civil", "Estado civil"], ["raca_cor", "Raça/Cor"], ["grau_instrucao", "Grau de instrução"]];
+const ESTADOS_CIVIS = ["Solteiro(a)", "Casado(a)", "Divorciado(a)", "União Estável"];
+const RACAS_CORES = ["Indígena", "Parda", "Preta", "Branca", "Amarela", "Não Informada"];
+const GRAUS_INSTRUCAO = ["Sem escolaridade", "Ensino Fundamental incompleto", "Ensino Fundamental completo", "Ensino Médio incompleto", "Ensino Médio completo",
+  "Ensino Técnico", "Ensino Superior incompleto", "Ensino Superior completo", "Pós-graduação / Especialização", "Mestrado", "Doutorado"];
+const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO", "EX"];
+const novaChave = () => Math.random().toString(36).slice(2);
+const pendentes = (s: SocioForm) => OBRIGATORIOS.filter(([c]) => !s[c].trim()).map(([, r]) => r);
 type Form = {
   codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
   data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; ativa: boolean;
@@ -47,7 +59,8 @@ function InputMoeda({ valor, onValor, className = "", ...p }: { valor: number; o
 }
 
 function socioDe(s: Socio): SocioForm {
-  return { cpf: s.cpf ? mascaraCpf(s.cpf) : "", nome: s.nome, qualificacao: s.qualificacao ?? "", responsavel_legal: s.responsavel_legal,
+  const p = Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, String((s as any)[c] ?? "")])) as DadosPessoais;
+  return { ...p, cep: fmtCep(p.cep), chave: novaChave(), cpf: s.cpf ? mascaraCpf(s.cpf) : "", nome: s.nome, qualificacao: s.qualificacao ?? "", responsavel_legal: s.responsavel_legal,
     cotas: Number(s.valor_cotas || 0), cpf_parcial: s.cpf_parcial };
 }
 
@@ -72,6 +85,10 @@ function errosQuadro(f: Form) {
   if (invalidos.length) erros.push(`CPF inválido: ${invalidos.map((s) => s.cpf).join(", ")}.`);
   const cpfs = f.socios.map((s) => s.cpf.replace(/\D/g, "")).filter(Boolean);
   if (new Set(cpfs).size !== cpfs.length) erros.push("Há sócios com o mesmo CPF.");
+  for (const s of f.socios) {
+    const faltam = pendentes(s);
+    if (faltam.length) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: preencha ${faltam.join(", ")}.`);
+  }
   const resp = f.socios.filter((s) => s.responsavel_legal).length;
   if (resp > 1) erros.push("Só pode haver um responsável legal. Marque apenas um sócio como \"Sim\".");
   if (resp === 0) erros.push("Marque qual sócio é o responsável legal.");
@@ -137,7 +154,8 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
         cliente_desde: form.cliente_desde || null, capital_social: form.capital ? form.capital.toFixed(2) : null,
         observacao: nulo(form.observacao),
         socios: form.socios.map((s) => ({ cpf: s.cpf.replace(/\D/g, "") || null, nome: s.nome, qualificacao: nulo(s.qualificacao),
-          responsavel_legal: s.responsavel_legal, valor_cotas: s.cotas.toFixed(2) })),
+          responsavel_legal: s.responsavel_legal, valor_cotas: s.cotas.toFixed(2),
+          ...Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, c === "cep" ? s.cep.replace(/\D/g, "") || null : s[c].trim() || null])) })),
       };
       const r = empresa ? await api.put<Empresa>(`/api/empresas/${empresa.id}`, corpo) : await api.post<Empresa>("/api/empresas", corpo);
       avisar("ok", "Empresa salva");
@@ -370,7 +388,8 @@ function AbaQuadro({ form, set, setSocio, erros }: PropsAba & { setSocio: (i: nu
   const participacao = (v: number) => (form.capital > 0 ? (v / form.capital) * 100 : 0);
   const resp = form.socios.filter((s) => s.responsavel_legal).length;
   const fecha = form.socios.length > 0 && centavos(soma) === centavos(form.capital);
-  const incluir = () => set({ socios: [...form.socios, { cpf: "", nome: "", qualificacao: "", responsavel_legal: form.socios.length === 0, cotas: form.socios.length === 0 ? form.capital : 0 }] });
+  const incluir = () => set({ socios: [...form.socios, { ...(Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, ""])) as DadosPessoais), pais: "Brasil",
+    chave: novaChave(), cpf: "", nome: "", qualificacao: "", responsavel_legal: form.socios.length === 0, cotas: form.socios.length === 0 ? form.capital : 0 }] });
 
   return (
     <div className="space-y-5">
@@ -420,56 +439,132 @@ function AbaQuadro({ form, set, setSocio, erros }: PropsAba & { setSocio: (i: nu
           <p className="text-xs text-slate-400">Clique em Incluir Sócio, ou use Buscar na aba Empresa para trazer os sócios da Receita.</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200">
-          <table className="tabela table-fixed">
-            <thead><tr><th className="w-44">CPF</th><th>Nome</th><th className="w-32">Resp. legal</th><th className="w-40">Valor cotas</th><th className="w-24 text-right">Partic. %</th><th className="w-12"></th></tr></thead>
-            <tbody>
-              {form.socios.map((s, i) => {
-                const cpfRuim = !!s.cpf && !cpfValido(s.cpf);
-                const respDuplicado = s.responsavel_legal && resp > 1;
-                return (
-                  <tr key={i}>
-                    <td className="align-top">
-                      <input className={`input font-mono text-xs ${cpfRuim ? "border-rose-300! ring-4 ring-rose-50" : ""}`} value={s.cpf} placeholder={s.cpf_parcial ? s.cpf_parcial.replace(/(.{3})(.{3})(.{3})(.{2})/, "$1.$2.$3-$4") : "000.000.000-00"}
-                        title={s.cpf_parcial ? "A Receita divulga o CPF só parcialmente. Complete com o CPF do sócio." : undefined}
-                        onChange={(e) => setSocio(i, { cpf: mascaraCpf(e.target.value) })} />
-                    </td>
-                    <td className="align-top">
-                      <div className="flex items-center gap-2">
-                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${CORES[i % CORES.length]}`} />
-                        <input className={`input ${!s.nome.trim() ? "border-rose-300!" : ""}`} value={s.nome} placeholder="Nome do sócio" onChange={(e) => setSocio(i, { nome: e.target.value })} />
-                      </div>
-                      {s.qualificacao && <p className="mt-0.5 pl-4.5 text-[11px] text-slate-400">{s.qualificacao}</p>}
-                    </td>
-                    <td className="align-top">
-                      <div className={`inline-flex rounded-lg p-0.5 ring-1 ${respDuplicado ? "bg-rose-50 ring-rose-200" : "bg-slate-100 ring-slate-200"}`}>
-                        {[true, false].map((v) => (
-                          <button key={String(v)} type="button" onClick={() => setSocio(i, { responsavel_legal: v })}
-                            className={`rounded-md px-3 py-1 text-xs font-medium transition ${s.responsavel_legal === v
-                              ? v ? (respDuplicado ? "bg-rose-500 text-white shadow-sm" : "bg-marca-600 text-white shadow-sm") : "bg-white text-slate-700 shadow-sm"
-                              : "text-slate-500 hover:text-slate-700"}`}>{v ? "Sim" : "Não"}</button>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="align-top"><InputMoeda valor={s.cotas} onValor={(v) => setSocio(i, { cotas: v })} placeholder="0,00" /></td>
-                    <td className="pt-4 text-right align-top font-medium tabular-nums text-slate-700">{pct(participacao(s.cotas))}</td>
-                    <td className="align-top">
-                      <button type="button" title="Remover sócio" onClick={() => set({ socios: form.socios.filter((_, j) => j !== i) })}
-                        className="mt-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-50/80 text-sm font-semibold">
-                <td colSpan={3} className="px-3 py-2.5 text-right text-xs uppercase tracking-wider text-slate-500">Total</td>
-                <td className={`px-3 py-2.5 text-right tabular-nums ${fecha ? "text-emerald-700" : "text-rose-600"}`}>{brl(soma)}</td>
-                <td className={`px-3 py-2.5 text-right tabular-nums ${fecha ? "text-emerald-700" : "text-rose-600"}`}>{pct(participacao(soma))}</td>
-                <td />
-              </tr>
-            </tfoot>
-          </table>
+        <div className="space-y-3">
+          {form.socios.map((s, i) => (
+            <CartaoSocio key={s.chave} s={s} i={i} participacao={participacao(s.cotas)} respDuplicado={s.responsavel_legal && resp > 1}
+              onMudar={(p) => setSocio(i, p)} onRemover={() => set({ socios: form.socios.filter((_, j) => j !== i) })} />
+          ))}
+          <div className={`flex items-center justify-end gap-6 rounded-2xl px-4 py-3 text-sm font-semibold ${fecha ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-600"}`}>
+            <span className="text-xs uppercase tracking-wider opacity-70">Total</span>
+            <span className="tabular-nums">{brl(soma)}</span>
+            <span className="w-20 text-right tabular-nums">{pct(participacao(soma))}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: {
+  s: SocioForm; i: number; participacao: number; respDuplicado: boolean; onMudar: (p: Partial<SocioForm>) => void; onRemover: () => void;
+}) {
+  const avisar = useAviso();
+  const faltam = pendentes(s);
+  const [aberto, setAberto] = useState(faltam.length > 0);
+  const [buscando, setBuscando] = useState(false);
+  const cpfRuim = !!s.cpf && !cpfValido(s.cpf);
+  const req = (v: string) => (!v.trim() ? " border-amber-300! bg-amber-50/40" : "");
+
+  const buscarCep = async (cep = s.cep) => {
+    const d = cep.replace(/\D/g, "");
+    if (d.length !== 8) { avisar("erro", "Informe o CEP com 8 dígitos"); return; }
+    setBuscando(true);
+    try {
+      const r = await api.get<any>(`/api/empresas/consulta-cep/${d}`);
+      onMudar({ cep: fmtCep(d), logradouro: r.logradouro ?? s.logradouro, complemento: s.complemento || (r.complemento ?? ""), bairro: r.bairro ?? s.bairro,
+        municipio: r.municipio ?? s.municipio, uf: r.uf ?? s.uf, pais: r.pais ?? s.pais });
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setBuscando(false);
+    }
+  };
+
+  return (
+    <div className={`overflow-hidden rounded-2xl border bg-white transition ${faltam.length ? "border-amber-200" : "border-slate-200"} ${aberto ? "shadow-md shadow-marca-900/5" : ""}`}>
+      <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
+        <span className={`h-2.5 w-2.5 rounded-full ${CORES[i % CORES.length]}`} />
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Sócio {i + 1}</span>
+        {s.qualificacao && <span className="text-xs text-slate-400">· {s.qualificacao}</span>}
+        {s.responsavel_legal && !respDuplicado && <Selo cor="azul">responsável legal</Selo>}
+        <span className="ml-auto" />
+        {faltam.length > 0 ? <Selo cor="amarelo">{faltam.length} campo(s) obrigatório(s)</Selo> : <Selo cor="verde">completo</Selo>}
+        <button type="button" onClick={() => setAberto((a) => !a)} title={aberto ? "Recolher" : "Ver dados pessoais e endereço"}
+          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-marca-700"><ChevronDown className={`h-4 w-4 transition ${aberto ? "rotate-180" : ""}`} /></button>
+        <button type="button" title="Remover sócio" onClick={onRemover} className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
+      </div>
+
+      <div className="grid grid-cols-12 items-end gap-3 px-4 pt-3 pb-4">
+        <div className="col-span-4"><Campo rotulo="Nome *">
+          <input className={`input ${!s.nome.trim() ? "border-rose-300!" : ""}`} value={s.nome} placeholder="Nome do sócio" onChange={(e) => onMudar({ nome: e.target.value })} />
+        </Campo></div>
+        <div className="col-span-3"><Campo rotulo="CPF">
+          <input className={`input font-mono text-xs ${cpfRuim ? "border-rose-300! ring-4 ring-rose-50" : ""}`} value={s.cpf}
+            placeholder={s.cpf_parcial ? s.cpf_parcial.replace(/(.{3})(.{3})(.{3})(.{2})/, "$1.$2.$3-$4") : "000.000.000-00"}
+            title={s.cpf_parcial ? "A Receita divulga o CPF só parcialmente. Complete com o CPF do sócio." : undefined}
+            onChange={(e) => onMudar({ cpf: mascaraCpf(e.target.value) })} />
+        </Campo></div>
+        <div className="col-span-2">
+          <span className="label">Responsável legal</span>
+          <div className={`flex rounded-lg p-0.5 ring-1 ${respDuplicado ? "bg-rose-50 ring-rose-200" : "bg-slate-100 ring-slate-200"}`}>
+            {[true, false].map((v) => (
+              <button key={String(v)} type="button" onClick={() => onMudar({ responsavel_legal: v })}
+                className={`flex-1 rounded-md py-1.5 text-xs font-medium transition ${s.responsavel_legal === v
+                  ? v ? (respDuplicado ? "bg-rose-500 text-white shadow-sm" : "bg-marca-600 text-white shadow-sm") : "bg-white text-slate-700 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"}`}>{v ? "Sim" : "Não"}</button>
+            ))}
+          </div>
+        </div>
+        <div className="col-span-2"><span className="label">Valor cotas</span><InputMoeda valor={s.cotas} onValor={(v) => onMudar({ cotas: v })} placeholder="0,00" /></div>
+        <div className="col-span-1 text-right">
+          <span className="label">Partic.</span>
+          <p className="py-2 text-sm font-semibold tabular-nums text-slate-700">{pct(participacao)}</p>
+        </div>
+      </div>
+
+      {aberto && (
+        <div className="surgir border-t border-dashed border-slate-200 bg-gradient-to-b from-slate-50/60 to-white px-4 pt-3 pb-4">
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-marca-700"><MapPin className="h-3.5 w-3.5" />Endereço</p>
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-3"><Campo rotulo="CEP *">
+              <div className="flex gap-1.5">
+                <input className={"input" + req(s.cep)} value={s.cep} placeholder="00000-000"
+                  onChange={(e) => { const v = fmtCep(e.target.value); onMudar({ cep: v }); if (v.replace(/\D/g, "").length === 8 && v !== s.cep) buscarCep(v); }} />
+                <Botao type="button" variante="secundario" className="px-2.5!" carregando={buscando} onClick={() => buscarCep()} title="Buscar endereço pelo CEP" icone={!buscando && <Search className="h-4 w-4" />} />
+              </div>
+            </Campo></div>
+            <div className="col-span-7"><Campo rotulo="Logradouro"><input className="input" value={s.logradouro} onChange={(e) => onMudar({ logradouro: e.target.value })} placeholder="Rua, avenida…" /></Campo></div>
+            <div className="col-span-2"><Campo rotulo="Número"><input className="input" value={s.numero} onChange={(e) => onMudar({ numero: e.target.value })} /></Campo></div>
+            <div className="col-span-4"><Campo rotulo="Complemento"><input className="input" value={s.complemento} onChange={(e) => onMudar({ complemento: e.target.value })} placeholder="Apto, bloco…" /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Bairro"><input className="input" value={s.bairro} onChange={(e) => onMudar({ bairro: e.target.value })} /></Campo></div>
+            <div className="col-span-5"><Campo rotulo="Município"><input className="input" value={s.municipio} onChange={(e) => onMudar({ municipio: e.target.value })} /></Campo></div>
+            <div className="col-span-2"><Campo rotulo="UF *">
+              <select className={"input" + req(s.uf)} value={s.uf} onChange={(e) => onMudar({ uf: e.target.value })}>
+                <option value="">—</option>{UFS.map((u) => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </Campo></div>
+            <div className="col-span-3"><Campo rotulo="País *"><input className={"input" + req(s.pais)} value={s.pais} onChange={(e) => onMudar({ pais: e.target.value })} /></Campo></div>
+          </div>
+          <p className="mt-4 mb-2 flex items-center gap-1.5 text-xs font-semibold text-marca-700"><IdCard className="h-3.5 w-3.5" />Dados pessoais</p>
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-3"><Campo rotulo="Data de nascimento *"><input type="date" className={"input" + req(s.data_nascimento)} value={s.data_nascimento} onChange={(e) => onMudar({ data_nascimento: e.target.value })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Estado civil *">
+              <select className={"input" + req(s.estado_civil)} value={s.estado_civil} onChange={(e) => onMudar({ estado_civil: e.target.value })}>
+                <option value="">Selecione…</option>{ESTADOS_CIVIS.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            </Campo></div>
+            <div className="col-span-2"><Campo rotulo="Raça/Cor *">
+              <select className={"input" + req(s.raca_cor)} value={s.raca_cor} onChange={(e) => onMudar({ raca_cor: e.target.value })}>
+                <option value="">Selecione…</option>{RACAS_CORES.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            </Campo></div>
+            <div className="col-span-4"><Campo rotulo="Grau de instrução *">
+              <select className={"input" + req(s.grau_instrucao)} value={s.grau_instrucao} onChange={(e) => onMudar({ grau_instrucao: e.target.value })}>
+                <option value="">Selecione…</option>{GRAUS_INSTRUCAO.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            </Campo></div>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">* obrigatório</p>
         </div>
       )}
     </div>

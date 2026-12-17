@@ -5,6 +5,8 @@ from decimal import Decimal
 from app.services import opencnpj
 from tests.test_api import login
 
+PF = {"cep": "01310-100", "uf": "SP", "pais": "Brasil", "data_nascimento": "1980-05-20", "estado_civil": "Casado(a)",
+      "raca_cor": "Parda", "grau_instrucao": "Ensino Superior completo"}
 BASE = {"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora", "municipio": "SAO PAULO", "uf": "SP"}
 
 
@@ -28,8 +30,9 @@ def test_interpretar_campos_novos():
 
 def test_campos_novos_e_quadro(client):
     login(client)
-    socios = [{"cpf": "529.982.247-25", "nome": "Joao", "responsavel_legal": False, "valor_cotas": 4000},
-              {"nome": "Maria", "responsavel_legal": True, "valor_cotas": 6000}]
+    socios = [{**PF, "cpf": "529.982.247-25", "nome": "Joao", "responsavel_legal": False, "valor_cotas": 4000,
+               "logradouro": "Avenida Paulista", "numero": "1000", "municipio": "São Paulo"},
+              {**PF, "nome": "Maria", "responsavel_legal": True, "valor_cotas": 6000}]
     r = _post(client, telefone="(11) 2395-8400", email="a@b.com", natureza_juridica="LTDA", cliente_desde="2024-03-01",
               ativa=False, capital_social=10000, observacao="Cliente indicado", socios=socios)
     assert r.status_code == 200, r.text
@@ -37,6 +40,8 @@ def test_campos_novos_e_quadro(client):
     assert e["telefone"] == "(11) 2395-8400" and e["cliente_desde"] == "2024-03-01" and e["ativa"] is False
     assert e["observacao"] == "Cliente indicado" and float(e["capital_social"]) == 10000
     assert [s["nome"] for s in e["socios"]] == ["Joao", "Maria"] and e["socios"][0]["cpf"] == "52998224725"
+    assert e["socios"][0]["cep"] == "01310100" and e["socios"][0]["data_nascimento"] == "1980-05-20"
+    assert e["socios"][0]["municipio"] == "São Paulo" and e["socios"][1]["estado_civil"] == "Casado(a)"
     assert e["responsavel_legal"] == "Maria"  # a declaração de faturamento continua usando este campo
 
     # sem mandar sócios, o quadro não é mexido
@@ -46,7 +51,11 @@ def test_campos_novos_e_quadro(client):
 
 def test_validacoes_quadro(client):
     login(client)
-    ok = {"nome": "A", "responsavel_legal": True, "valor_cotas": 500}
+    ok = {**PF, "nome": "A", "responsavel_legal": True, "valor_cotas": 500}
+    r = _post(client, capital_social=500, socios=[{"nome": "A", "responsavel_legal": True, "valor_cotas": 500}])
+    assert r.status_code == 400 and "Sócio A: preencha CEP, UF, País, Data de nascimento" in r.json()["detail"]
+    r = _post(client, capital_social=500, socios=[{**ok, "estado_civil": "Viúvo"}])
+    assert r.status_code == 422
     r = _post(client, capital_social=1000, socios=[ok, {**ok, "nome": "B"}])
     assert r.status_code == 400 and "um responsável legal" in r.json()["detail"]
     r = _post(client, capital_social=1000, socios=[{**ok, "responsavel_legal": False}])
@@ -100,3 +109,42 @@ def test_migracao_responsavel_vira_socio(tmp_path, monkeypatch):
     assert {"telefone", "email", "natureza_juridica", "cliente_desde", "capital_social", "observacao"} <= cols
     db.reset_engine()
     get_settings.cache_clear()
+
+
+def test_consulta_cep(monkeypatch):
+    import httpx
+    from app.services import cep
+
+    def viacep_ok(req):
+        if "viacep" in str(req.url):
+            return httpx.Response(200, json={"cep": "01310-100", "logradouro": "Avenida Paulista", "complemento": "de 612 a 1510 - lado par",
+                                             "bairro": "Bela Vista", "localidade": "São Paulo", "uf": "SP"})
+        raise AssertionError("não devia chamar a reserva")
+    d = cep.consultar("01310-100", httpx.Client(transport=httpx.MockTransport(viacep_ok)))
+    assert d == {"cep": "01310100", "logradouro": "Avenida Paulista", "complemento": "de 612 a 1510 - lado par",
+                 "bairro": "Bela Vista", "municipio": "São Paulo", "uf": "SP", "pais": "Brasil"}
+
+    def viacep_fora(req):  # ViaCEP fora do ar: usa a BrasilAPI
+        if "viacep" in str(req.url):
+            return httpx.Response(503)
+        return httpx.Response(200, json={"cep": "01310100", "state": "SP", "city": "São Paulo", "neighborhood": "Bela Vista",
+                                         "street": "Avenida Paulista"})
+    d = cep.consultar("01310100", httpx.Client(transport=httpx.MockTransport(viacep_fora)))
+    assert d["municipio"] == "São Paulo" and d["pais"] == "Brasil"
+
+    def inexistente(req):
+        return httpx.Response(200, json={"erro": "true"}) if "viacep" in str(req.url) else httpx.Response(404)
+    try:
+        cep.consultar("99999999", httpx.Client(transport=httpx.MockTransport(inexistente)))
+        assert False
+    except cep.ErroCep as ex:
+        assert "não encontrado" in str(ex)
+
+
+def test_rota_cep(client, monkeypatch):
+    from app.services import cep
+    login(client)
+    monkeypatch.setattr(cep, "consultar", lambda c, cliente=None: {"cep": "01310100", "municipio": "São Paulo", "uf": "SP", "pais": "Brasil"})
+    assert client.get("/api/empresas/consulta-cep/01310-100").json()["uf"] == "SP"
+    monkeypatch.setattr(cep, "consultar", lambda c, cliente=None: (_ for _ in ()).throw(cep.ErroCep("CEP não encontrado")))
+    assert client.get("/api/empresas/consulta-cep/99999999").status_code == 404

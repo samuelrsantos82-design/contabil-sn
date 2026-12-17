@@ -140,6 +140,19 @@ class EmpresaSocio(Base):
     qualificacao: Mapped[str | None] = mapped_column(String(120))
     responsavel_legal: Mapped[bool] = mapped_column(Boolean, default=False)
     valor_cotas: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    # Endereço e dados pessoais do sócio
+    cep: Mapped[str | None] = mapped_column(String(8))
+    logradouro: Mapped[str | None] = mapped_column(String(200))
+    numero: Mapped[str | None] = mapped_column(String(20))
+    complemento: Mapped[str | None] = mapped_column(String(200))
+    bairro: Mapped[str | None] = mapped_column(String(120))
+    municipio: Mapped[str | None] = mapped_column(String(120))
+    uf: Mapped[str | None] = mapped_column(String(2))
+    pais: Mapped[str | None] = mapped_column(String(60))
+    data_nascimento: Mapped[date | None] = mapped_column(Date)
+    estado_civil: Mapped[str | None] = mapped_column(String(20))
+    raca_cor: Mapped[str | None] = mapped_column(String(20))
+    grau_instrucao: Mapped[str | None] = mapped_column(String(60))
 
 
 class Configuracao(Base):
