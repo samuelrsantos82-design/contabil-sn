@@ -36,6 +36,7 @@ CAMINHO_DOWNLOAD = "/servicos/empregador/dwlcirurgico/WsSolicitarDownloadEventos
 NS_SRV_IDENT = "http://www.esocial.gov.br/servicos/empregador/consulta/identificadores-eventos/v1_0_0"
 NS_SRV_DOWN = "http://www.esocial.gov.br/servicos/empregador/download/solicitacao/v1_0_0"
 NS_IDENT_EMPREGADOR = "http://www.esocial.gov.br/schema/consulta/identificadores-eventos/empregador/v1_0_0"
+NS_IDENT_TABELA = "http://www.esocial.gov.br/schema/consulta/identificadores-eventos/tabela/v1_0_0"
 NS_DOWNLOAD_ID = "http://www.esocial.gov.br/schema/download/solicitacao/id/v1_0_0"
 C14N = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
 LIMITE_DIARIO = 10
@@ -68,6 +69,14 @@ def pedido_identificadores(cnpj: str, per_apur: str, tp_evt: str = "S-1299") -> 
     return (f'<eSocial xmlns="{NS_IDENT_EMPREGADOR}"><consultaIdentificadoresEvts>'
             f"<ideEmpregador><tpInsc>1</tpInsc><nrInsc>{cnpj[:8]}</nrInsc></ideEmpregador>"
             f"<consultaEvtsEmpregador><tpEvt>{tp_evt}</tpEvt><perApur>{per_apur}</perApur></consultaEvtsEmpregador>"
+            f"</consultaIdentificadoresEvts></eSocial>").encode()
+
+
+def pedido_identificadores_tabela(cnpj: str, tp_evt: str) -> bytes:
+    """v0.13.0: identificadores dos eventos de tabela (S-1005, S-1010, S-1020) do empregador."""
+    return (f'<eSocial xmlns="{NS_IDENT_TABELA}"><consultaIdentificadoresEvts>'
+            f"<ideEmpregador><tpInsc>1</tpInsc><nrInsc>{cnpj[:8]}</nrInsc></ideEmpregador>"
+            f"<consultaEvtsTabela><tpEvt>{tp_evt}</tpEvt></consultaEvtsTabela>"
             f"</consultaIdentificadoresEvts></eSocial>").encode()
 
 
@@ -178,6 +187,13 @@ class ClienteEsocial:
         corpo = envelope(NS_SRV_IDENT, "ConsultarIdentificadoresEventosEmpregador", "consultaEventosEmpregador", pedido)
         return ler_identificadores(self._post(
             CAMINHO_IDENT, f"{NS_SRV_IDENT}/ServicoConsultarIdentificadoresEventos/ConsultarIdentificadoresEventosEmpregador",
+            corpo))
+
+    def identificadores_tabela(self, cnpj: str, tp_evt: str) -> list[str]:
+        pedido = assinar(pedido_identificadores_tabela(cnpj, tp_evt), self.chave_pem, self.cert_pem)
+        corpo = envelope(NS_SRV_IDENT, "ConsultarIdentificadoresEventosTabela", "consultaEventosTabela", pedido)
+        return ler_identificadores(self._post(
+            CAMINHO_IDENT, f"{NS_SRV_IDENT}/ServicoConsultarIdentificadoresEventos/ConsultarIdentificadoresEventosTabela",
             corpo))
 
     def download(self, cnpj: str, ids: list[str]) -> bytes:

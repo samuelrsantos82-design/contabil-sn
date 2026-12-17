@@ -23,6 +23,10 @@ import Tomadores from "./pages/Tomadores";
 import RadarPgdas from "./pages/RadarPgdas";
 import EmBreve from "./pages/EmBreve";
 import ConsumoApi from "./pages/ConsumoApi";
+import ProLabore from "./pages/ProLabore";
+import Rubricas from "./pages/Rubricas";
+import Lotacoes from "./pages/Lotacoes";
+import EventosEsocial from "./pages/EventosEsocial";
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -53,6 +57,11 @@ export default function App() {
                 <Route path="apuracao" element={<Apuracao />} />
                 <Route path="radar-pgdas" element={<RadarPgdas />} />
                 <Route path="esocial" element={<Esocial />} />
+                <Route path="trabalhista/pro-labore" element={<ProLabore />} />
+                <Route path="trabalhista/alteracao-pro-labore" element={<EmBreve grupo="Trabalhista" titulo="Alteração Pró-labore" />} />
+                <Route path="trabalhista/lotacoes" element={<Lotacoes />} />
+                <Route path="trabalhista/rubricas" element={<Rubricas />} />
+                <Route path="trabalhista/eventos" element={<EventosEsocial />} />
                 <Route path="alertas" element={<Alertas />} />
                 <Route path="relatorio" element={<Relatorio />} />
                 <Route path="fator-r" element={<FatorR />} />

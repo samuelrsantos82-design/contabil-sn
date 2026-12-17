@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationInfo, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -68,7 +68,12 @@ OBRIGATORIOS_SOCIO = {"cep": "CEP", "uf": "UF", "pais": "País", "data_nasciment
                       "estado_civil": "Estado civil", "raca_cor": "Raça/Cor", "grau_instrucao": "Grau de instrução"}
 
 
+SEXOS = {"M", "F"}
+DEFICIENCIAS = {"fisica", "visual", "auditiva", "mental", "intelectual", "reabilitado"}
+
+
 class Socio(BaseModel):
+    id: int | None = None
     cpf: str | None = None
     nome: str
     qualificacao: str | None = None
@@ -86,6 +91,92 @@ class Socio(BaseModel):
     estado_civil: str | None = None
     raca_cor: str | None = None
     grau_instrucao: str | None = None
+    # v0.13.0: pró-labore e e-Social (S-2300)
+    tem_pro_labore: bool = False
+    valor_pro_labore: Decimal | None = None
+    sexo: str | None = None
+    nome_social: str | None = None
+    pais_nascimento: str | None = None
+    pais_nacionalidade: str | None = None
+    cod_municipio: str | None = None
+    telefone: str | None = None
+    email: str | None = None
+    deficiencias: str | None = None
+    esocial_categoria: str | None = None
+    esocial_matricula: str | None = None
+    esocial_inicio: date | None = None
+    cbo: str | None = None
+    cargo: str | None = None
+    dependentes_irrf: int = 0
+
+    @field_validator("nome_social", "esocial_matricula", "cargo", mode="before")
+    @classmethod
+    def _v_texto_es(cls, v):
+        return " ".join(str(v or "").split()) or None
+
+    @field_validator("sexo")
+    @classmethod
+    def _v_sexo(cls, v):
+        v = (v or "").strip().upper()
+        if v and v not in SEXOS:
+            raise ValueError("Sexo deve ser M ou F")
+        return v or None
+
+    @field_validator("pais_nascimento", "pais_nacionalidade")
+    @classmethod
+    def _v_pais(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and len(v) != 3:
+            raise ValueError("Código do país (Tabela 06 do e-Social) deve ter 3 dígitos. Brasil = 105")
+        return v or None
+
+    @field_validator("cod_municipio")
+    @classmethod
+    def _v_municipio(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and len(v) != 7:
+            raise ValueError("Código IBGE do município deve ter 7 dígitos")
+        return v or None
+
+    @field_validator("cbo")
+    @classmethod
+    def _v_cbo(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and len(v) != 6:
+            raise ValueError("CBO deve ter 6 dígitos")
+        return v or None
+
+    @field_validator("telefone")
+    @classmethod
+    def _v_fone(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and not 8 <= len(v) <= 13:
+            raise ValueError("Telefone do sócio deve ter de 8 a 13 dígitos")
+        return v or None
+
+    @field_validator("email")
+    @classmethod
+    def _v_email_socio(cls, v):
+        v = (v or "").strip().lower()
+        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+            raise ValueError("E-mail do sócio inválido")
+        return v or None
+
+    @field_validator("deficiencias")
+    @classmethod
+    def _v_def(cls, v):
+        itens = [i.strip() for i in (v or "").split(",") if i.strip()]
+        if any(i not in DEFICIENCIAS for i in itens):
+            raise ValueError("Deficiência inválida")
+        return ",".join(sorted(set(itens))) or None
+
+    @field_validator("esocial_categoria")
+    @classmethod
+    def _v_categ(cls, v):
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"\d{3}", v):
+            raise ValueError("Categoria do e-Social deve ter 3 dígitos (723 = sócio)")
+        return v or None
 
     @field_validator("logradouro", "numero", "complemento", "bairro", "municipio", "pais", mode="before")
     @classmethod
@@ -168,6 +259,14 @@ def validar_quadro(socios: list[Socio], capital: Decimal | None) -> None:
         faltam = [rot for campo, rot in OBRIGATORIOS_SOCIO.items() if not getattr(s, campo)]
         if faltam:
             raise HTTPException(400, f"Sócio {s.nome}: preencha {', '.join(faltam)}")
+    for s in socios:
+        if s.tem_pro_labore:
+            if not s.cpf:
+                raise HTTPException(400, f"Sócio {s.nome}: informe o CPF (obrigatório para quem tem pró-labore)")
+            if not s.valor_pro_labore or s.valor_pro_labore <= 0:
+                raise HTTPException(400, f"Sócio {s.nome}: informe o valor do pró-labore")
+        if s.dependentes_irrf < 0:
+            raise HTTPException(400, f"Sócio {s.nome}: dependentes não pode ser negativo")
     resp = [s for s in socios if s.responsavel_legal]
     if len(resp) > 1:
         raise HTTPException(400, "Só pode haver um responsável legal. Marque apenas um sócio.")
@@ -206,6 +305,17 @@ class DadosEmpresa(BaseModel):
     competencia_inicio: date | None = None
     capital_social: Decimal | None = None
     observacao: str | None = None
+    # v0.13.0: e-Social (S-1000 e S-1005)
+    esocial_ini_valid: date | None = None
+    esocial_class_trib: str | None = None
+    esocial_ind_des_folha: int = 0
+    esocial_ind_opt_reg_eletron: int = 0
+    esocial_ind_porte: bool = True
+    esocial_ind_coop: int = 0
+    esocial_ind_constr: int = 0
+    cnae_preponderante: str | None = None
+    aliq_rat: int | None = None
+    fap: Decimal | None = None
     # CNAEs vindos da consulta do CNPJ: [{codigo, descricao, principal}]
     cnaes: list[dict] | None = None
     # Quadro societário completo (None = não mexe nos sócios)
@@ -224,20 +334,58 @@ class DadosEmpresa(BaseModel):
     def _v_cnpj(cls, v):
         return _cnpj(v)
 
-    @field_validator("competencia_inicio", mode="before")
+    @field_validator("competencia_inicio", "esocial_ini_valid", mode="before")
     @classmethod
-    def _v_comp_inicio(cls, v):
+    def _v_comp_inicio(cls, v, info: ValidationInfo):
+        rotulo = "Início da validade no e-Social" if info.field_name == "esocial_ini_valid" else "Competência início"
         if v is None or (isinstance(v, str) and not v.strip()):
             return None
         if isinstance(v, date):
             return date(v.year, v.month, 1)
         m = re.fullmatch(r"(\d{4})-(\d{2})(?:-\d{2})?", str(v).strip()) or re.fullmatch(r"(\d{2})/(\d{4})", str(v).strip())
         if not m:
-            raise ValueError("Competência início inválida: use mês/ano")
+            raise ValueError(f"{rotulo} inválida: use mês/ano")
         ano, mes = (m.group(1), m.group(2)) if len(m.group(1)) == 4 else (m.group(2), m.group(1))
         if not 1 <= int(mes) <= 12 or int(ano) < 1900:
-            raise ValueError("Competência início inválida: use mês/ano")
+            raise ValueError(f"{rotulo} inválida: use mês/ano")
         return date(int(ano), int(mes), 1)
+
+    @field_validator("esocial_class_trib")
+    @classmethod
+    def _v_class_trib(cls, v):
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"\d{2}", v):
+            raise ValueError("Classificação tributária deve ter 2 dígitos (Tabela 08)")
+        return v or None
+
+    @field_validator("cnae_preponderante")
+    @classmethod
+    def _v_cnae_prep(cls, v):
+        v = re.sub(r"\D", "", v or "")
+        if v and len(v) != 7:
+            raise ValueError("CNAE preponderante deve ter 7 dígitos")
+        return v or None
+
+    @field_validator("aliq_rat")
+    @classmethod
+    def _v_rat(cls, v):
+        if v is not None and v not in (1, 2, 3):
+            raise ValueError("Alíquota RAT deve ser 1, 2 ou 3")
+        return v
+
+    @field_validator("fap")
+    @classmethod
+    def _v_fap(cls, v):
+        if v is not None and not Decimal("0.5") <= v <= Decimal("2"):
+            raise ValueError("FAP deve estar entre 0,5000 e 2,0000")
+        return v
+
+    @field_validator("esocial_ind_des_folha")
+    @classmethod
+    def _v_des(cls, v):
+        if v not in (0, 1, 2):
+            raise ValueError("Indicativo de desoneração deve ser 0, 1 ou 2")
+        return v
 
     @field_validator("anexo_padrao")
     @classmethod
@@ -275,7 +423,10 @@ def publico(e: Empresa, db: Session | None = None):
                                     "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "certificado_id",
                                     "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
                                     "responsavel_legal", "contador_id", "telefone", "email", "natureza_juridica",
-                                    "capital_social", "observacao")}
+                                    "capital_social", "observacao", "esocial_class_trib", "esocial_ind_des_folha",
+                                    "esocial_ind_opt_reg_eletron", "esocial_ind_porte", "esocial_ind_coop",
+                                    "esocial_ind_constr", "cnae_preponderante", "aliq_rat", "fap")}
+    d["esocial_ini_valid"] = e.esocial_ini_valid.strftime("%Y-%m") if e.esocial_ini_valid else None
     d["competencia_inicio"] = e.competencia_inicio.strftime("%Y-%m") if e.competencia_inicio else None
     d["socios"] = [{"id": s.id, **{c: getattr(s, c) for c in Socio.model_fields}} for s in e.socios]
     d["endereco_completo"] = endereco_completo(e)
@@ -306,13 +457,28 @@ def _aplicar_dados(db: Session, e: Empresa, dados: DadosEmpresa):
     if dados.socios is not None:
         validar_quadro(dados.socios, dados.capital_social)
     campos = dados.model_dump(exclude={"cnaes", "socios"})
+    # Campos do e-Social só mudam quando vierem no pedido (a importação por Excel não os envia)
+    for k in [k for k in campos if (k.startswith("esocial_") or k in ("cnae_preponderante", "aliq_rat", "fap"))
+              and k not in dados.model_fields_set]:
+        campos.pop(k)
     for k, v in campos.items():
         setattr(e, k, v)
     if dados.socios is not None:
-        e.socios.clear()
+        # v0.13.0: atualiza os sócios que já existem (pelo id) para manter o histórico de pró-labore
+        atuais = {s.id: s for s in e.socios}
+        manter = {s.id for s in dados.socios if s.id in atuais}
+        for sid, s in atuais.items():
+            if sid not in manter:
+                e.socios.remove(s)
         db.flush()
         for i, s in enumerate(dados.socios):
-            e.socios.append(EmpresaSocio(ordem=i, **s.model_dump()))
+            campos_socio = s.model_dump(exclude={"id"})
+            if s.id in atuais:
+                for k, v in campos_socio.items():
+                    setattr(atuais[s.id], k, v)
+                atuais[s.id].ordem = i
+            else:
+                e.socios.append(EmpresaSocio(ordem=i, **campos_socio))
         # O responsável legal (usado na declaração de faturamento) é o sócio marcado
         e.responsavel_legal = next((s.nome for s in dados.socios if s.responsavel_legal), None)
     if dados.cnaes is not None:

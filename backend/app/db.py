@@ -42,6 +42,18 @@ def init_db():
     if not tinha_socios:
         _migrar_responsavel_para_socios(engine)
     _preparar_tomadores(engine, importar_notas=not tinha_tomadores)
+    _preparar_esocial(engine)
+
+
+def _preparar_esocial(engine):
+    """v0.13.0: cria as rubricas padrão do pró-labore (S-1010) na primeira vez."""
+    from sqlalchemy.orm import Session
+
+    from .services.trabalhista import garantir_rubricas_padrao
+
+    with Session(engine) as db:
+        garantir_rubricas_padrao(db)
+        db.commit()
 
 
 def _preparar_tomadores(engine, importar_notas: bool):
