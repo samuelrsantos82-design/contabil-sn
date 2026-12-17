@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, BadgeCheck, Calculator, CheckCircle2, CircleAlert, CircleCheck, CircleX, FileDown,
   FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet, Zap,
 } from "lucide-react";
-import { api, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from "../api";
+import { api, ApiError, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, ItemMenu, MenuAcoes, Modal, Selo, useAviso, Vazio } from "../components/ui";
 import { SERIES } from "../components/graficos";
@@ -46,6 +46,9 @@ export default function Apuracao() {
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState("");
   const [confirmar, setConfirmar] = useState<"" | "original" | "retificadora">("");
+  // v0.14.0: a última tentativa de gerar o DAS ficou sem resposta da Receita (pode ter gerado)
+  const [pendente, setPendente] = useState<{ msg: string; retificadora: boolean } | null>(null);
+  const emCurso = useRef(false); // trava contra duplo clique enquanto o SERPRO responde
   const [aba, setAba] = useState("geral");
 
   const carregar = useCallback(async () => {
@@ -79,21 +82,47 @@ export default function Apuracao() {
   const reabrir = () => acao("reabrir", () => api.post(base + "/reabrir"), "Apuração reaberta");
   const ciencia = () => acao("ciencia", () => api.post(base + "/ciencia-quebra"), "Ciência da quebra de sequência registrada");
   const calcularSerpro = () => acao("serpro", () => api.post(base + "/serpro", { transmitir: false }), "Cálculo recebido do PGDAS-D");
-  const transmitir = () => {
-    const retificadora = confirmar === "retificadora";
-    setConfirmar("");
-    acao("transmitir", () => api.post(base + "/serpro", { transmitir: true, confirmo: true, retificadora }),
-      retificadora ? "Declaração retificadora transmitida!" : "Declaração transmitida!");
-  };
-  const consultarPgdas = () => acao("pgdas", () => api.post(base + "/consultar-pgdas"), "Declaração consultada na Receita: veja PGDAS x Sistema na auditoria");
-  const gerarDas = () => acao("das", async () => {
-    const r = await api.post<{ pdf_base64?: string }>(base + "/das");
-    if (!r.pdf_base64) throw new Error("O SERPRO não devolveu o PDF do DAS");
+  const baixarPdf = (b64: string) => {
     const a = document.createElement("a");
-    a.href = `data:application/pdf;base64,${r.pdf_base64}`;
+    a.href = `data:application/pdf;base64,${b64}`;
     a.download = `DAS_${empresa!.cnpj}_${comp}.pdf`;
     a.click();
-  }, "DAS gerado");
+  };
+  type RespTransmitirDas = {
+    transmitiu: boolean; das_erro: string | null; das_pendente: boolean;
+    das: { pdf_base64: string; reaproveitado: boolean; numero_das: string | null } | null;
+  };
+  /** Transmitir/Gerar DAS: transmite (se ainda não foi) e já traz o DAS. Uma chamada por vez. */
+  const transmitirDas = async (retificadora = false, confirmarPendente = false) => {
+    if (emCurso.current) return;
+    emCurso.current = true;
+    setConfirmar("");
+    setPendente(null);
+    setOcupado("transmitir");
+    try {
+      const r = await api.post<RespTransmitirDas>(base + "/transmitir-das",
+        { confirmo: true, retificadora, confirmar_pendente: confirmarPendente });
+      const decl = r.transmitiu ? (retificadora ? "Retificadora transmitida" : "Declaração transmitida") : "";
+      if (r.das) {
+        baixarPdf(r.das.pdf_base64);
+        const das = r.das.reaproveitado ? "DAS já gerado baixado de novo (não foi emitido outro na Receita)" : "DAS gerado";
+        avisar("ok", decl ? `${decl} e ${das.charAt(0).toLowerCase()}${das.slice(1)}` : das);
+      } else if (r.das_pendente) {
+        avisar("ok", `${decl}.`);
+        setPendente({ msg: r.das_erro ?? "", retificadora: false });
+      } else {
+        avisar("erro", `${decl}, mas o DAS não veio: ${r.das_erro}`);
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setPendente({ msg: e.message, retificadora });
+      else avisar("erro", (e as Error).message);
+    } finally {
+      emCurso.current = false;
+      setOcupado("");
+      await carregar();
+    }
+  };
+  const consultarPgdas = () => acao("pgdas", () => api.post(base + "/consultar-pgdas"), "Declaração consultada na Receita: veja PGDAS x Sistema na auditoria");
   const conferencia = () => acao("conferencia", () => baixar(base + "/conferencia", `conferencia_${empresa!.cnpj}_${comp}.xlsx`), "Relatório de conferência baixado");
   const declaracaoFat = () => acao("declaracao", () => baixar(base + "/declaracao-faturamento", `declaracao_faturamento_${empresa!.cnpj}_${comp}.pdf`), "Declaração de faturamento gerada");
   const declaracao = () => {
@@ -119,14 +148,13 @@ export default function Apuracao() {
   const tributosAba = TRIBUTOS.map((t) => ({ t, v: somar((p) => Number(p.tributos[t] ?? 0)) })).filter((x) => x.v > 0);
 
   const acoes: ItemMenu[] = transmitida ? [
-    { rotulo: "Gerar e baixar o DAS", icone: <FileDown />, onClick: gerarDas, dica: "Guia em PDF pelo Integra Contador" },
+    { rotulo: "Transmitir/Gerar DAS", icone: <Send />, onClick: () => transmitirDas(), dica: s?.das_gerado_em ? "Já transmitida: baixa o DAS já gerado, sem emitir outro" : "Já transmitida: gera e baixa o DAS" },
     { rotulo: "Retransmitir (retificar)", icone: <RefreshCw />, onClick: () => avisar("erro", "Para alterar uma declaração transmitida, faça a retificação no PGDAS-D."), dica: "A retificação é feita no portal do Simples", desativado: true },
     { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
   ] : [
     { rotulo: "Calcular no PGDAS-D", icone: <ShieldCheck />, onClick: calcularSerpro, desativado: !s, dica: s ? "Confere no SERPRO sem transmitir" : "Salve a apuração antes" },
-    { rotulo: "Transmitir declaração", icone: <Send />, onClick: () => setConfirmar("original"), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Entrega oficial, não pode ser desfeita" },
-    { rotulo: "Transmitir retificadora", icone: <FilePen />, onClick: () => setConfirmar("retificadora"), desativado: !s?.exige_retificadora || !!quebraPendente, dica: s?.exige_retificadora ? (quebraPendente ? "Resolva a quebra de sequência antes" : "O PGDAS-D já tem declaração desta competência") : "Ativa quando o PGDAS-D pedir a retificadora" },
-    { rotulo: "Gerar DAS", icone: <FileDown />, onClick: gerarDas, desativado: true, dica: "Disponível depois de transmitir" },
+    { rotulo: "Transmitir/Gerar DAS", icone: <Send />, onClick: () => setConfirmar("original"), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Transmite a declaração e já baixa o DAS" },
+    { rotulo: "Transmitir retificadora/Gerar DAS", icone: <FilePen />, onClick: () => setConfirmar("retificadora"), desativado: !s?.exige_retificadora || !!quebraPendente, dica: s?.exige_retificadora ? (quebraPendente ? "Resolva a quebra de sequência antes" : "O PGDAS-D já tem declaração desta competência") : "Ativa quando o PGDAS-D pedir a retificadora" },
     { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
   ];
   const outras: ItemMenu[] = [
@@ -164,7 +192,7 @@ export default function Apuracao() {
       {s?.exige_retificadora && !transmitida && (
         <div className="surgir mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <FilePen className="h-5 w-5" />
-          <span>O PGDAS-D informou que esta competência <b>já tem declaração</b>. Para entregar, use <b>Ações &gt; Transmitir retificadora</b>.</span>
+          <span>O PGDAS-D informou que esta competência <b>já tem declaração</b>. Para entregar, use <b>Ações &gt; Transmitir retificadora/Gerar DAS</b>.</span>
           <button onClick={() => setConfirmar("retificadora")} disabled={!!quebraPendente} className="ml-auto font-medium underline-offset-2 hover:underline disabled:opacity-50">Transmitir retificadora</button>
         </div>
       )}
@@ -294,11 +322,20 @@ export default function Apuracao() {
       <Modal aberto={!!confirmar} titulo={confirmar === "retificadora" ? "Transmitir retificadora do PGDAS-D?" : "Transmitir PGDAS-D?"} onFechar={() => setConfirmar("")}>
         <p className="text-sm text-slate-600">
           Você vai transmitir {confirmar === "retificadora" ? <>uma <b>declaração retificadora</b> (substitui a declaração já entregue)</> : "a declaração"} de <b>{empresa.razao_social}</b> da competência <b>{fmtComp(comp)}</b> com receita de <b>{brl(c?.receita_mes)}</b> e DAS de <b>{brl(c?.valor_das)}</b>.
-          A transmissão é oficial, tem custo no Integra Contador e congela a apuração.
+          A transmissão é oficial, tem custo no Integra Contador e congela a apuração. Em seguida o <b>DAS</b> é gerado e baixado.
         </p>
         <div className="mt-6 flex justify-end gap-2">
           <Botao variante="secundario" onClick={() => setConfirmar("")}>Cancelar</Botao>
-          <Botao icone={<Send className="h-4 w-4" />} onClick={transmitir}>{confirmar === "retificadora" ? "Sim, transmitir retificadora" : "Sim, transmitir"}</Botao>
+          <Botao icone={<Send className="h-4 w-4" />} carregando={ocupado === "transmitir"} onClick={() => transmitirDas(confirmar === "retificadora")}>{confirmar === "retificadora" ? "Sim, transmitir retificadora e gerar DAS" : "Sim, transmitir e gerar DAS"}</Botao>
+        </div>
+      </Modal>
+
+      <Modal aberto={!!pendente} titulo="Gerar outro DAS?" onFechar={() => setPendente(null)}>
+        <p className="text-sm text-slate-600">{pendente?.msg}</p>
+        <p className="mt-3 text-sm text-slate-600">Se você conferiu no PGDAS-D e o DAS <b>não</b> foi gerado, pode gerar agora. Se ele foi gerado, gerar outro cria mais uma linha de DAS na Receita.</p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Botao variante="secundario" onClick={() => setPendente(null)}>Cancelar</Botao>
+          <Botao icone={<FileDown className="h-4 w-4" />} onClick={() => transmitirDas(false, true)}>Conferi, gerar o DAS</Botao>
         </div>
       </Modal>
     </>

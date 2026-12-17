@@ -53,3 +53,30 @@ def codigo_por_nome(nome: str | None, uf: str | None) -> str | None:
         return None
     alvo, uf = _sem_acento(nome), uf.upper()
     return next((c for c, n in _tabela().items() if UF_POR_CODIGO.get(c[:2]) == uf and _sem_acento(n) == alvo), None)
+
+
+def _arquivo_tom() -> Path:
+    return _arquivo().with_name("municipios_tom.csv")
+
+
+@lru_cache(maxsize=1)
+def _tabela_tom() -> dict[str, str]:
+    """v0.14.0: código IBGE (7 dígitos) -> código TOM/SIAFI da Receita (4 dígitos), usado
+    na DEFIS. Fonte: base pública kelvins/municipios-brasileiros (coluna siafi_id, licença MIT)."""
+    try:
+        linhas = _arquivo_tom().read_text(encoding="utf-8").splitlines()[1:]
+    except OSError:
+        return {}
+    return dict(linha.split(";", 1) for linha in linhas if ";" in linha)
+
+
+def tom_do_ibge(codigo: str | None) -> str | None:
+    return _tabela_tom().get((codigo or "").strip()) if codigo else None
+
+
+def ibge_do_tom(tom: str | None, uf: str | None = None) -> str | None:
+    tom = (tom or "").strip().zfill(4)
+    for ibge, t in _tabela_tom().items():
+        if t == tom and (not uf or uf_do_codigo(ibge) == uf.upper()):
+            return ibge
+    return None

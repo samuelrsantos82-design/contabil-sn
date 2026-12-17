@@ -397,35 +397,73 @@ def consultar_pgdas(eid: int, comp: str, db: Session = Depends(get_db)):
     return _publica(a)
 
 
-@router.post("/{comp}/das")
-def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
-    e = db.get(Empresa, eid)
-    if not e:
-        raise HTTPException(404, "Empresa não encontrada")
-    pa = int(_mes(comp).strftime("%Y%m"))
-    a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
+class PedidoDas(BaseModel):
+    # O usuário confirmou gerar outro DAS depois de uma tentativa sem resposta da Receita
+    confirmar_pendente: bool = False
+
+
+def _emitir_das(db: Session, e: Empresa, mes: date, confirmar_pendente: bool) -> dict:
+    """DAS da competência sem duplicar na Receita (ver radar_pgdas.emitir_das)."""
+    import base64
+
+    from ..services import radar_pgdas as rp
     try:
-        resp = cliente_integra(db).gerar_das(e.cnpj, pa)
+        doc, reaproveitado = rp.emitir_das(db, lambda: cliente_integra(db), e.cnpj, e.id, mes,
+                                           confirmar_pendente=confirmar_pendente)
+    except rp.ErroDas as ex:
+        if ex.pendente:
+            raise HTTPException(409, str(ex))
+        raise HTTPException(429 if ex.em_andamento else 502, str(ex))
     except ErroIntegra as ex:
+        a = _salva(db, e.id, mes)
         if a:
             a.erro_etapa, a.erro_msg = "das", str(ex)
             db.commit()
         raise HTTPException(502, str(ex))
-    dados = resp.get("dados")
-    # Radar PGDAS: guarda o PDF e o número do DAS
-    from ..services.radar_pgdas import registrar_das
-    registrar_das(db, eid, _mes(comp), resp)
-    db.commit()
-    if a:
-        a.das_gerado_em = datetime.now(timezone.utc)
-        a.erro_etapa = a.erro_msg = None
-        db.commit()
-    pdf = None
-    if isinstance(dados, list) and dados:
-        pdf = dados[0].get("pdf")
-    elif isinstance(dados, dict):
-        pdf = dados.get("pdf")
-    return {"pdf_base64": pdf, "mensagens": resp.get("mensagens", [])}
+    r = rp.radar(db, e.id, mes, criar=False)
+    return {"pdf_base64": base64.b64encode(doc.conteudo).decode(), "reaproveitado": reaproveitado,
+            "numero_das": r.numero_das if r else None, "gerado_em": doc.obtido_em}
+
+
+@router.post("/{comp}/das")
+def gerar_das(eid: int, comp: str, pedido: PedidoDas | None = None, db: Session = Depends(get_db)):
+    """DAS em PDF. Reaproveita o DAS já gerado enquanto ele vale (cada GERARDAS12 é um DAS
+    novo na Receita) e só gera outro se o vencimento passou."""
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    return _emitir_das(db, e, mes, bool(pedido and pedido.confirmar_pendente))
+
+
+class PedidoTransmitirDas(BaseModel):
+    confirmo: bool = False
+    retificadora: bool = False
+    confirmar_pendente: bool = False
+
+
+@router.post("/{comp}/transmitir-das")
+def transmitir_gerar_das(eid: int, comp: str, pedido: PedidoTransmitirDas, db: Session = Depends(get_db)):
+    """v0.14.0 - Transmitir/Gerar DAS numa ação só: transmite a declaração (se ainda não foi
+    transmitida, ou a retificadora pedida) e em seguida traz o DAS. Se a transmissão der
+    certo e o DAS não, a declaração continua transmitida e o erro do DAS volta em das_erro."""
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    transmitiu = False
+    if pedido.retificadora or not (a and a.situacao == "transmitida"):
+        if not pedido.confirmo:
+            raise HTTPException(400, "Confirme a transmissão")
+        enviar_serpro(eid, comp, PedidoSerpro(transmitir=True, confirmo=True, retificadora=pedido.retificadora), db)
+        transmitiu = True
+    try:
+        das = _emitir_das(db, e, mes, pedido.confirmar_pendente)
+        erro, pendente = None, False
+    except HTTPException as ex:
+        if not transmitiu:
+            raise
+        das, erro, pendente = None, ex.detail, ex.status_code == 409
+    a = _salva(db, eid, mes)
+    return {"apuracao": _publica(a), "transmitiu": transmitiu, "das": das, "das_erro": erro,
+            "das_pendente": pendente}
 
 
 @router.get("/{comp}/declaracao-faturamento")

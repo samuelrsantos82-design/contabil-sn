@@ -378,6 +378,9 @@ class RadarPgdas(Base):
     numero_das: Mapped[str | None] = mapped_column(String(40))
     das_pago: Mapped[bool | None] = mapped_column(Boolean)
     consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v0.14.0: a última tentativa de gerar o DAS ficou sem resposta (504/timeout). O DAS pode
+    # ter sido emitido na Receita; um novo pedido só com confirmação, para não duplicar.
+    das_pendente_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DocumentoPgdas(Base):
@@ -392,6 +395,27 @@ class DocumentoPgdas(Base):
     nome_arquivo: Mapped[str | None] = mapped_column(String(200))
     conteudo: Mapped[bytes] = mapped_column(LargeBinary)
     obtido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class Defis(Base):
+    """v0.14.0: DEFIS de uma empresa num ano-calendário (rascunho e o que foi transmitido)."""
+    __tablename__ = "defis"
+    __table_args__ = (UniqueConstraint("empresa_id", "ano"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    ano: Mapped[int] = mapped_column(Integer)
+    dados_json: Mapped[str] = mapped_column(Text)  # o objeto "dados" do TRANSDECLARACAO141, como na tela
+    situacao: Mapped[str] = mapped_column(String(12), default="rascunho")  # rascunho | transmitida
+    id_defis: Mapped[str | None] = mapped_column(String(20))
+    tipo: Mapped[str | None] = mapped_column(String(2))  # 1 original, 2 retificadora, 3/4 situação especial
+    transmitida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recibo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    declaracao: Mapped[bytes | None] = mapped_column(LargeBinary)
+    erro_msg: Mapped[str | None] = mapped_column(Text)
+    # a última transmissão ficou sem resposta (504): pode ter sido entregue, conferir antes de repetir
+    pendente_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 
 class ConfigIntegra(Base):

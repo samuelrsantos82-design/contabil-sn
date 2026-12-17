@@ -208,7 +208,7 @@ export default function ConsumoApi() {
             </div>
             <ul className="mt-4 list-disc space-y-1 pl-5 text-xs text-slate-500">
               <li>Pagamento pós-pago: todas as requisições do mês, em cada categoria, saem pelo preço da faixa atingida.</li>
-              <li>Consulta = ação Consultar (recibo, declaração, extrato, consulta de declarações); Emissão = Gerar DAS; Declaração = calcular ou transmitir o PGDAS-D. Retificar gera nova declaração.</li>
+              <li>Consulta = ação Consultar (recibo, declaração, extrato, consulta de declarações); Emissão = Gerar DAS; Declaração = calcular ou transmitir o PGDAS-D e transmitir a DEFIS. Retificar gera nova declaração. Cada Gerar DAS emite um DAS novo na Receita: o sistema reaproveita o já gerado.</li>
               <li>A autenticação e o modo demonstração não são cobrados. Chamadas que não chegaram ao SERPRO (sem conexão) também não contam.</li>
               <li>É uma estimativa feita com as chamadas deste sistema. A fatura oficial fica na Área do Cliente SERPRO e soma o uso de outros sistemas com o mesmo contrato.</li>
             </ul>

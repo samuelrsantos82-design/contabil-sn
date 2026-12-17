@@ -3,7 +3,8 @@
 O SERPRO cobra cada requisição ao gateway, pós-pago, por categoria:
 - Consulta  (ação Consultar, e também Apoiar/Monitorar)
 - Emissão   (ação Emitir: ex. GERARDAS12, o DAS)
-- Declaração (ação Declarar: TRANSDECLARACAO11, calcular ou transmitir o PGDAS-D)
+- Declaração (ação Declarar: TRANSDECLARACAO11, calcular ou transmitir o PGDAS-D;
+  TRANSDECLARACAO141, transmitir a DEFIS)
 
 O preço unitário depende da faixa em que cai o consumo TOTAL do mês naquela categoria
 ("o pagamento é calculado direto na faixa do consumo"): todas as requisições do mês
@@ -41,6 +42,10 @@ NOMES_SERVICO = {
     "CONSULTIMADECREC14": "Última declaração e recibo",
     "CONSDECREC15": "Declaração e recibo",
     "CONSEXTRATO16": "Extrato do DAS",
+    "TRANSDECLARACAO141": "Transmitir DEFIS",
+    "CONSDECLARACAO142": "DEFIS transmitidas",
+    "CONSULTIMADECREC143": "Última DEFIS e recibo",
+    "CONSDECREC144": "DEFIS e recibo (por número)",
 }
 
 _CHAVE_PRECOS = "consumo_api_precos"

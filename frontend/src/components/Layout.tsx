@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, Bell, Briefcase, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
@@ -57,7 +57,8 @@ export default function Layout() {
     { para: "/alertas", rotulo: "Alerta", icone: TriangleAlert, grupo: "Painel/Alerta", descricao: "Riscos e pendências antes do fechamento", selo: totalAlertas },
     { para: "/notas", rotulo: "Notas Fiscais", icone: FileText, grupo: "Tributário", descricao: "Importar e conferir NFS-e" },
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Tributário", descricao: "PGDAS-D e geração do DAS" },
-    { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Recibo, declaração, extrato e DAS das empresas" },
+    { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Ano todo por empresa: recibo, declaração, extrato e DAS" },
+    { para: "/defis", rotulo: "Defis", icone: FileSpreadsheet, grupo: "Tributário", descricao: "Declaração anual do Simples (DEFIS) pelo Integra Contador" },
     { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
     { para: "/esocial", rotulo: "e-Social", icone: Briefcase, grupo: "Trabalhista", descricao: "Folha por competência" },
     { para: "/trabalhista/pro-labore", rotulo: "Cadastro Pró-labore", icone: HandCoins, grupo: "Trabalhista", descricao: "Sócios com pró-labore e último gerado" },

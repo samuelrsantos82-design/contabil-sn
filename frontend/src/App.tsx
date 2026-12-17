@@ -21,6 +21,7 @@ import FatorR from "./pages/FatorR";
 import Contadores from "./pages/Contadores";
 import Tomadores from "./pages/Tomadores";
 import RadarPgdas from "./pages/RadarPgdas";
+import Defis from "./pages/Defis";
 import EmBreve from "./pages/EmBreve";
 import ConsumoApi from "./pages/ConsumoApi";
 import ProLabore from "./pages/ProLabore";
@@ -56,6 +57,7 @@ export default function App() {
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
                 <Route path="radar-pgdas" element={<RadarPgdas />} />
+                <Route path="defis" element={<Defis />} />
                 <Route path="esocial" element={<Esocial />} />
                 <Route path="trabalhista/pro-labore" element={<ProLabore />} />
                 <Route path="trabalhista/alteracao-pro-labore" element={<EmBreve grupo="Trabalhista" titulo="Alteração Pró-labore" />} />

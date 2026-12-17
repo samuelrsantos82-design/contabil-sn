@@ -16,6 +16,16 @@ Sistema PGDASD (Simples Nacional):
 - CONSDECLARACAO13   (Consultar): declarações e DAS de um ano
 - CONSULTIMADECREC14 (Consultar): última declaração/recibo de um período
 - CONSEXTRATO16      (Consultar): extrato da apuração de um DAS
+
+Sistema DEFIS (v0.14.0):
+- TRANSDECLARACAO141 (Declarar):  transmite a DEFIS de um ano-calendário
+- CONSDECLARACAO142  (Consultar): todas as DEFIS transmitidas (período não decadente)
+- CONSULTIMADECREC143 (Consultar): recibo e declaração da última DEFIS de um ano
+- CONSDECREC144      (Consultar): recibo e declaração de uma DEFIS (idDefis)
+
+Timeout (documentação "Política de Timeout"): o gateway responde em até 30 s. Um 504
+é um estado INDETERMINADO: a Receita pode ter concluído a operação mesmo sem devolver
+o documento. Nesses casos não se reenvia na hora (geraria DAS/declaração em duplicidade).
 """
 import base64
 import json
@@ -40,6 +50,18 @@ ACAO_POR_SERVICO = {
     "CONSULTIMADECREC14": "Consultar",
     "CONSDECREC15": "Consultar",
     "CONSEXTRATO16": "Consultar",
+    "TRANSDECLARACAO141": "Declarar",
+    "CONSDECLARACAO142": "Consultar",
+    "CONSULTIMADECREC143": "Consultar",
+    "CONSDECREC144": "Consultar",
+}
+
+# Sequencial de cada serviço no Catálogo de Serviços: vai no X-Request-Tag, que aparece no
+# relatório de consumo detalhado do SERPRO (Área do Cliente) e ajuda a achar chamadas repetidas.
+SEQUENCIAL_SERVICO = {
+    "TRANSDECLARACAO11": 1, "GERARDAS12": 2, "CONSDECLARACAO13": 3, "CONSULTIMADECREC14": 4,
+    "CONSDECREC15": 5, "CONSEXTRATO16": 6,
+    "TRANSDECLARACAO141": 14, "CONSDECLARACAO142": 15, "CONSULTIMADECREC143": 16, "CONSDECREC144": 17,
 }
 
 
@@ -59,9 +81,16 @@ MSG_401 = ("O SERPRO recusou a Consumer Key / Consumer Secret (erro 401). Confir
 
 
 class ErroIntegra(RuntimeError):
-    def __init__(self, msg: str, resposta=None):
+    def __init__(self, msg: str, resposta=None, indeterminado: bool = False):
         super().__init__(msg)
         self.resposta = resposta
+        # True quando não se sabe se a Receita concluiu a operação (504 ou sem resposta)
+        self.indeterminado = indeterminado
+
+
+MSG_INDETERMINADO = ("A Receita não respondeu a tempo. A operação PODE ter sido concluída mesmo assim "
+                     "(o SERPRO avisa que o 504 é um estado indeterminado). Não repita agora: aguarde alguns "
+                     "minutos e confira antes de pedir de novo.")
 
 
 @dataclass
@@ -73,7 +102,7 @@ class Tokens:
 
 class ClienteIntegra:
     def __init__(self, cnpj_contratante: str, consumer_key: str = "", consumer_secret: str = "",
-                 ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 90,
+                 ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 40,
                  ao_chamar: Callable[[dict], None] | None = None):
         self.cnpj = cnpj_contratante
         self.key = limpa_credencial(consumer_key)
@@ -138,14 +167,32 @@ class ClienteIntegra:
                 "idSistema": id_sistema,
                 "idServico": id_servico,
                 "versaoSistema": versao,
-                "dados": json.dumps(dados, ensure_ascii=False),
+                # CONSDECLARACAO142 (DEFIS) exige o campo dados vazio
+                "dados": "" if dados is None else json.dumps(dados, ensure_ascii=False),
             },
         }
         headers = {"Authorization": f"Bearer {tok.access_token}", "jwt_token": tok.jwt_token,
-                   "Content-Type": "application/json"}
-        with httpx.Client(verify=self.ssl_ctx or True, timeout=self.timeout) as http:
-            r = http.post(f"{base}/{acao}", json=corpo, headers=headers)
+                   "Content-Type": "application/json",
+                   "X-Request-Tag": f"2{self.cnpj}2{cnpj_contribuinte}{SEQUENCIAL_SERVICO.get(id_servico, 0):02d}"[:32]}
+        efetivo = acao in ("Declarar", "Emitir")  # gera documento/declaração na Receita
+        # Uma única tentativa: o httpx não repete a requisição. Se não vier resposta, o
+        # resultado é indeterminado para quem emite/declara (pode ter sido gravado na Receita).
+        try:
+            with httpx.Client(verify=self.ssl_ctx or True, timeout=self.timeout) as http:
+                r = http.post(f"{base}/{acao}", json=corpo, headers=headers)
+        except httpx.TimeoutException:
+            raise ErroIntegra(f"{id_servico}: sem resposta do SERPRO em {self.timeout:.0f} s. "
+                              + (MSG_INDETERMINADO if efetivo else "Tente de novo em instantes."),
+                              indeterminado=efetivo)
+        except httpx.HTTPError as ex:
+            raise ErroIntegra(f"{id_servico}: falha de comunicação com o SERPRO ({ex.__class__.__name__}). "
+                              + (MSG_INDETERMINADO if efetivo else "Tente de novo em instantes."),
+                              indeterminado=efetivo)
         registro["status_http"] = r.status_code
+        if r.status_code == 504:
+            raise ErroIntegra(f"SERPRO (504) {id_servico}: " + (MSG_INDETERMINADO if efetivo else
+                              "a Receita não respondeu a tempo. Tente de novo em instantes."),
+                              indeterminado=efetivo)
         try:
             js = r.json()
         except ValueError:
@@ -175,6 +222,9 @@ class ClienteIntegra:
         return self.chamar(cnpj, "PGDASD", "TRANSDECLARACAO11", dados)
 
     def gerar_das(self, cnpj: str, pa: int) -> dict:
+        """ATENÇÃO: cada chamada emite um DAS NOVO na Receita (uma linha a mais em
+        "Gerar DAS" no PGDAS-D/e-CAC). Chame só por radar_pgdas.emitir_das, que reaproveita
+        o DAS guardado e impede duas emissões ao mesmo tempo."""
         return self.chamar(cnpj, "PGDASD", "GERARDAS12", {"periodoApuracao": str(pa)})
 
     def consultar_declaracoes(self, cnpj: str, ano: int) -> dict:
@@ -185,6 +235,20 @@ class ClienteIntegra:
 
     def extrato_das(self, cnpj: str, numero_das: str) -> dict:
         return self.chamar(cnpj, "PGDASD", "CONSEXTRATO16", {"numeroDas": str(numero_das)})
+
+
+    # ---- DEFIS ---------------------------------------------------------
+    def defis_transmitir(self, cnpj: str, dados: dict) -> dict:
+        return self.chamar(cnpj, "DEFIS", "TRANSDECLARACAO141", dados)
+
+    def defis_declaracoes(self, cnpj: str) -> dict:
+        return self.chamar(cnpj, "DEFIS", "CONSDECLARACAO142", None)
+
+    def defis_ultima(self, cnpj: str, ano: int) -> dict:
+        return self.chamar(cnpj, "DEFIS", "CONSULTIMADECREC143", {"ano": int(ano)})
+
+    def defis_declaracao(self, cnpj: str, id_defis: str) -> dict:
+        return self.chamar(cnpj, "DEFIS", "CONSDECREC144", {"idDefis": str(id_defis)})
 
 
 # Códigos de atividade do PGDAS-D usados no campo idAtividade. CONFIRA na tabela

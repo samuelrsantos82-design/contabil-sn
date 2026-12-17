@@ -16,7 +16,6 @@ from ..models import Apuracao, DocumentoPgdas, Empresa, RadarPgdas, cliente_na_c
 from ..security import usuario_atual
 from ..services import radar_pgdas as rp
 from ..services.integra_contador import ErroIntegra
-from .esteira import vencimento_das
 
 router = APIRouter(prefix="/api/radar-pgdas", tags=["radar-pgdas"], dependencies=[Depends(usuario_atual)])
 
@@ -47,13 +46,7 @@ def _meses(ano: int, mes: int | None) -> list[date]:
     return [date(ano, m, 1) for m in range(1, 13) if date(ano, m, 1) <= hoje]
 
 
-@router.get("")
-def listar(ano: int, mes: int | None = None, db: Session = Depends(get_db)):
-    """Linhas do Radar: uma por empresa (mensal) ou por empresa e mês (anual)."""
-    meses = _meses(ano, mes)
-    if not meses:
-        return {"linhas": []}
-    ini, fim = meses[0], meses[-1]
+def _dados_periodo(db: Session, ini: date, fim: date):
     radar = {(r.empresa_id, r.competencia): r for r in db.scalars(
         select(RadarPgdas).where(RadarPgdas.competencia >= ini, RadarPgdas.competencia <= fim))}
     apur = {(a.empresa_id, a.competencia): a for a in db.scalars(
@@ -63,26 +56,72 @@ def listar(ano: int, mes: int | None = None, db: Session = Depends(get_db)):
             select(DocumentoPgdas.empresa_id, DocumentoPgdas.competencia, DocumentoPgdas.tipo, DocumentoPgdas.obtido_em)
             .where(DocumentoPgdas.competencia >= ini, DocumentoPgdas.competencia <= fim)):
         docs.setdefault((eid, comp), {})[tipo] = utc(obtido)
+    return radar, apur, docs
+
+
+def _celula(e: Empresa, m: date, radar: dict, apur: dict, docs: dict) -> dict:
+    r, a = radar.get((e.id, m)), apur.get((e.id, m))
+    transmitida = (r and utc(r.transmitida_em)) or (a and utc(a.transmitida_em)) or None
+    documentos = {t: docs.get((e.id, m), {}).get(t) for t in rp.TIPOS}
+    transmitida_sistema = bool(a and a.situacao == "transmitida")
+    return {
+        "transmitida_em": transmitida,
+        # transmitida pelo sistema antes da v0.10.0 (sem data guardada)
+        "transmitida_sistema": transmitida_sistema,
+        "numero_declaracao": (r and r.numero_declaracao) or (a and a.numero_declaracao) or None,
+        "numero_das": r and r.numero_das,
+        "das_pago": r and r.das_pago,
+        "das_pendente_em": r and utc(r.das_pendente_em),
+        "consultado_em": r and utc(r.consultado_em),
+        "documentos": documentos,
+        # v0.14.0: bolinha verde = declaração transmitida (há documentos para baixar)
+        "transmitida": bool(transmitida or transmitida_sistema or any(documentos.values())),
+    }
+
+
+@router.get("")
+def listar(ano: int, mes: int | None = None, db: Session = Depends(get_db)):
+    """Linhas do Radar: uma por empresa (mensal) ou por empresa e mês (anual)."""
+    meses = _meses(ano, mes)
+    if not meses:
+        return {"linhas": []}
+    radar, apur, docs = _dados_periodo(db, meses[0], meses[-1])
     linhas = []
     for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
         for m in reversed(meses):
             if not cliente_na_competencia(e, m):
                 continue  # ainda não era cliente nesta competência
-            r, a = radar.get((e.id, m)), apur.get((e.id, m))
-            transmitida = (r and utc(r.transmitida_em)) or (a and utc(a.transmitida_em)) or None
-            linhas.append({
-                "empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
-                "competencia": m.strftime("%Y-%m"),
-                "transmitida_em": transmitida,
-                # transmitida pelo sistema antes da v0.10.0 (sem data guardada)
-                "transmitida_sistema": bool(a and a.situacao == "transmitida"),
-                "numero_declaracao": (r and r.numero_declaracao) or (a and a.numero_declaracao) or None,
-                "numero_das": r and r.numero_das,
-                "das_pago": r and r.das_pago,
-                "consultado_em": r and utc(r.consultado_em),
-                "documentos": {t: docs.get((e.id, m), {}).get(t) for t in rp.TIPOS},
-            })
+            linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+                           "competencia": m.strftime("%Y-%m"), **_celula(e, m, radar, apur, docs)})
     return {"linhas": linhas}
+
+
+@router.get("/grade")
+def grade(ano: int, db: Session = Depends(get_db)):
+    """v0.14.0: uma linha por empresa com os 12 meses do ano (JAN a DEZ).
+    Cada mês: null = ainda não era cliente (Competência início); futuro = mês que não chegou;
+    senão os dados do mês, com "transmitida" (bolinha verde) ou não (cinza)."""
+    if not 2000 <= ano <= 2100:
+        raise HTTPException(400, "Ano inválido")
+    meses = [date(ano, m, 1) for m in range(1, 13)]
+    radar, apur, docs = _dados_periodo(db, meses[0], meses[-1])
+    hoje = date.today()
+    empresas = []
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
+        if not cliente_na_competencia(e, meses[-1]):
+            continue  # só passa a ser cliente depois deste ano
+        celulas = {}
+        for m in meses:
+            chave = f"{m.month:02d}"
+            if not cliente_na_competencia(e, m):
+                celulas[chave] = None
+            elif m > date(hoje.year, hoje.month, 1):
+                celulas[chave] = {"futuro": True}
+            else:
+                celulas[chave] = _celula(e, m, radar, apur, docs)
+        empresas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+                         "meses": celulas})
+    return {"ano": ano, "empresas": empresas}
 
 
 class PedidoConsulta(BaseModel):
@@ -130,26 +169,35 @@ def consultar(pedido: PedidoConsulta, db: Session = Depends(get_db)):
     return {"consultadas": ok, "erros": erros}
 
 
-def _das_desatualizado(doc: DocumentoPgdas, comp: date) -> bool:
-    """O DAS guardado foi gerado antes do vencimento, que já passou: os valores mudaram
-    (multa e juros), então é preciso gerar de novo."""
-    venc = vencimento_das(comp)
-    return utc(doc.obtido_em).astimezone(rp.BRASILIA).date() <= venc < date.today()
-
-
-def obter(db: Session, e: Empresa, comp: date, tipo: str, cli_ref: list, atualizar: bool = False) -> DocumentoPgdas:
+def obter(db: Session, e: Empresa, comp: date, tipo: str, cli_ref: list, atualizar: bool = False,
+          pular_das_pago: bool = False) -> DocumentoPgdas:
     """O PDF guardado ou, se ainda não houver, o que o PGDAS-D devolver agora.
-    cli_ref: lista com o cliente do Integra Contador (criado só se precisar)."""
+    cli_ref: lista com o cliente do Integra Contador (criado só se precisar).
+    O DAS nunca é emitido de novo enquanto o guardado vale (cada emissão é uma linha a
+    mais no PGDAS-D): "atualizar" não vale para ele."""
     if tipo not in rp.TIPOS:
         raise HTTPException(400, "Documento inválido")
-    doc = rp.documento(db, e.id, comp, tipo)
-    if doc and not atualizar and not (tipo == "das" and _das_desatualizado(doc, comp)):
-        return doc
-    if not cli_ref:
-        cli_ref.append(_cliente(db))
-    cli = cli_ref[0]
-    pa = int(comp.strftime("%Y%m"))
     quando = f"{comp:%m/%Y}"
+
+    def cliente():
+        if not cli_ref:
+            cli_ref.append(_cliente(db))
+        return cli_ref[0]
+
+    if tipo == "das":
+        if pular_das_pago and not rp.das_guardado_valido(db, e.id, comp):
+            r = rp.radar(db, e.id, comp, criar=False)
+            if r and r.das_pago:
+                raise ErroRadar(f"DAS de {quando}: já consta como pago na Receita, não foi gerado outro.")
+        try:
+            return rp.emitir_das(db, cliente, e.cnpj, e.id, comp)[0]
+        except (ErroIntegra, rp.ErroDas) as ex:
+            raise ErroRadar(f"DAS de {quando}: {ex}")
+    doc = rp.documento(db, e.id, comp, tipo)
+    if doc and not atualizar:
+        return doc
+    cli = cliente()
+    pa = int(comp.strftime("%Y%m"))
     try:
         if tipo in ("recibo", "declaracao"):
             d = rp._primeiro(rp.dados_resposta(cli.ultima_declaracao(e.cnpj, pa)))
@@ -172,13 +220,6 @@ def obter(db: Session, e: Empresa, comp: date, tipo: str, cli_ref: list, atualiz
             doc = rp.guardar(db, e.id, comp, "extrato", rp.pdf_de(d.get("extrato")))
             if not doc:
                 raise ErroRadar(f"O PGDAS-D não devolveu o extrato do DAS de {quando}.")
-        else:  # das
-            doc = rp.registrar_das(db, e.id, comp, cli.gerar_das(e.cnpj, pa))
-            if not doc:
-                raise ErroRadar(f"O PGDAS-D não devolveu o PDF do DAS de {quando}.")
-            a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == e.id, Apuracao.competencia == comp))
-            if a:
-                a.das_gerado_em = datetime.now(timezone.utc)
     except ErroIntegra as ex:
         db.rollback()
         raise ErroRadar(f"{rp.TIPOS[tipo]} de {quando}: {ex}")
@@ -235,7 +276,7 @@ def baixar(pedido: PedidoBaixar, db: Session = Depends(get_db)):
         mes = _mes(it.competencia)
         for t in tipos:
             try:
-                doc = obter(db, e, mes, t, cli_ref)
+                doc = obter(db, e, mes, t, cli_ref, pular_das_pago=len(pedido.itens) > 1)
                 arquivos.append((rp.nome_arquivo(e.codigo, e.razao_social, t, mes), doc.conteudo))
             except (ErroRadar, HTTPException) as ex:
                 msg = ex.detail if isinstance(ex, HTTPException) else str(ex)
