@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { BarChart3, Clock, FileText, Landmark, Percent, PieChart, Printer, Receipt, Users, Wallet } from "lucide-react";
-import { api, brl, compAtual, fmtCnpj, fmtComp, pct } from "../api";
-import { useApp } from "../contexto";
+import { api, brl, fmtCnpj, fmtComp, pct } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, Kpi, Vazio } from "../components/ui";
 import { Colunas, Linha, MapaCalor, Ranking, Rosca, SERIES } from "../components/graficos";
 
@@ -18,7 +18,7 @@ const mesCurto = (c: string) => fmtComp(c).replace("/20", "/");
 
 export default function Relatorio() {
   const { empresa, todas } = useApp();
-  const [fim, setFim] = useState(compAtual());
+  const [fim, setFim] = useCompetencia();
   const [dados, setDados] = useState<Dados | null>(null);
 
   useEffect(() => {

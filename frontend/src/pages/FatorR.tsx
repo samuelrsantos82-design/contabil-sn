@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowRight, Gauge, Info, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
-import { api, brl, compAtual, fmtComp, pct } from "../api";
-import { useApp } from "../contexto";
+import { api, brl, fmtComp, pct } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Cabecalho, Cartao, Kpi, Selo, Vazio } from "../components/ui";
 import { Anel, Linha } from "../components/graficos";
 
@@ -17,8 +17,12 @@ type Dados = {
 
 export default function FatorR() {
   const { empresa, todas } = useApp();
-  const [params] = useSearchParams();
-  const [comp, setComp] = useState(params.get("comp") || compAtual());
+  const [params, setParams] = useSearchParams();
+  const [comp, setComp] = useCompetencia();
+  useEffect(() => {
+    const c = params.get("comp");
+    if (c) { setComp(c); setParams({}, { replace: true }); }
+  }, [params, setComp, setParams]);
   const [extra, setExtra] = useState(0);
   const [receita, setReceita] = useState<string>("");
   const [dados, setDados] = useState<Dados | null>(null);

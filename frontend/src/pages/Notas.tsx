@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CloudDownload, FileText, Upload, Download, PlugZap, CheckCircle2, XCircle, PenLine, Trash2 } from "lucide-react";
 import LancamentoManual from "../components/LancamentoManual";
 import { api, brl, fmtCnpj, fmtComp, fmtData, Nota } from "../api";
-import { useApp } from "../contexto";
+import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 
 type Tentativa = { modo: string; ok: boolean; conectou?: boolean; mensagem?: string; codigo?: string; tecnico?: string; tipo_consulta?: string };
@@ -22,7 +22,7 @@ export default function Notas() {
   const [falhas, setFalhas] = useState<{ nome: string; erro: string }[] | null>(null);
   const avisar = useAviso();
   const [comps, setComps] = useState<string[]>([]);
-  const [comp, setComp] = useState("");
+  const [comp, setComp] = useCompetencia();
   const [tipo, setTipo] = useState("emitida");
   const [dados, setDados] = useState<Resp | null>(null);
   const [buscando, setBuscando] = useState(false);
@@ -35,9 +35,7 @@ export default function Notas() {
     if (eid === undefined) return;
     const cs = await api.get<string[]>(`/api/empresas/${eid}/competencias`);
     setComps(cs);
-    const c = comp && cs.includes(comp) ? comp : cs[0] ?? "";
-    setComp(c);
-    const qs = new URLSearchParams({ ...(c && { competencia: c }), ...(tipo && { tipo }) });
+    const qs = new URLSearchParams({ competencia: comp, ...(tipo && { tipo }) });
     setDados(await api.get<Resp>(`/api/empresas/${eid}/notas?${qs}`));
   }, [eid, comp, tipo]);
 
@@ -189,10 +187,12 @@ export default function Notas() {
             <button key={v} onClick={() => setTipo(v)} className={`rounded-md px-3 py-1.5 text-sm ${tipo === v ? "bg-marca-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{r}</button>
           ))}
         </div>
-        <div className="w-44"><select className="input" value={comp} onChange={(e) => setComp(e.target.value)}>
-          {comps.length === 0 && <option value="">Sem notas</option>}
-          {comps.map((c) => <option key={c} value={c} className="capitalize">{fmtComp(c)}</option>)}
-        </select></div>
+        {comps.length > 0 && (
+          <div className="w-56" title="Troca a competência só nesta tela"><select className="input" value={comps.includes(comp) ? comp : ""} onChange={(e) => e.target.value && setComp(e.target.value)}>
+            {!comps.includes(comp) && <option value="">Ir para mês com notas…</option>}
+            {comps.map((c) => <option key={c} value={c} className="capitalize">{fmtComp(c)} (tem notas)</option>)}
+          </select></div>
+        )}
         {dados && (
           <div className="ml-auto flex gap-6 text-sm">
             <span><span className="text-slate-500">Notas:</span> <b>{dados.totais.quantidade}</b>{dados.totais.canceladas > 0 && <span className="text-rose-500"> ({dados.totais.canceladas} canc.)</span>}</span>
@@ -204,7 +204,7 @@ export default function Notas() {
 
       <Cartao>
         {!dados || dados.notas.length === 0 ? (
-          <Vazio icone={<FileText />} titulo="Nenhuma nota neste filtro" texto="Busque no Portal Nacional (com o certificado do escritório, por procuração) ou importe arquivos XML." />
+          <Vazio icone={<FileText />} titulo={`Nenhuma nota em ${fmtComp(comp)}`} texto="Busque no Portal Nacional (com o certificado do escritório, por procuração) ou importe arquivos XML." />
         ) : (
           <div className="-m-5 overflow-x-auto">
             <table className="tabela">

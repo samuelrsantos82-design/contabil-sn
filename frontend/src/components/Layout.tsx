@@ -1,10 +1,11 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Bell, Briefcase, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
+  Activity, Bell, Briefcase, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
   LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, compAtual, compararCodigo, Empresa, fmtCnpj, ResumoAlertas } from "../api";
+import { api, compararCodigo, Empresa, fmtCnpj, ResumoAlertas } from "../api";
+import { CompetenciaMenu, CompetenciaTopo, TELAS_COMPETENCIA_TOPO } from "./Competencia";
 import { useApp } from "../contexto";
 
 type Atualizacao = { disponivel: boolean; versao_nova?: string; download?: string };
@@ -13,7 +14,7 @@ type Item = { para: string; rotulo: string; icone: typeof Bell; grupo: string; d
 const iniciais = (nome?: string) => (nome ?? "").replace(/\b(LTDA|ME|EPP|S\/?A|S\/S|EIRELI)\b/gi, "").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 export default function Layout() {
-  const { usuario, setUsuario, empresas, empresa, todas, setEmpresaId } = useApp();
+  const { usuario, setUsuario, empresas, empresa, todas, setEmpresaId, competencia, setCompTela } = useApp();
   const [versao, setVersao] = useState("");
   const [atualizacao, setAtualizacao] = useState<Atualizacao | null>(null);
   const [alertas, setAlertas] = useState<ResumoAlertas | null>(null);
@@ -26,10 +27,15 @@ export default function Layout() {
     api.get<{ versao: string }>("/api/sistema/versao").then((v) => setVersao(v.versao));
     api.get<Atualizacao>("/api/sistema/atualizacao").then(setAtualizacao).catch(() => {});
   }, []);
-  // contador de alertas da competência padrão (atualiza ao trocar de tela)
+  // contador de alertas da competência principal (atualiza ao trocar de tela)
   useEffect(() => {
-    api.get<ResumoAlertas>(`/api/analise/alertas?competencia=${compAtual()}`).then(setAlertas).catch(() => {});
-  }, [local.pathname, empresas.length]);
+    api.get<ResumoAlertas>(`/api/analise/alertas?competencia=${competencia}`).then(setAlertas).catch(() => {});
+  }, [local.pathname, empresas.length, competencia]);
+  // A competência trocada numa tela vale só enquanto o usuário está nela
+  useEffect(() => {
+    setCompTela((t) => (t && t.tela === local.pathname ? t : null));
+  }, [local.pathname, setCompTela]);
+  const competenciaNoTopo = TELAS_COMPETENCIA_TOPO.some((t) => local.pathname.startsWith(t));
 
   // Ctrl+K / Cmd+K abre a busca rápida
   useEffect(() => {
@@ -61,6 +67,7 @@ export default function Layout() {
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound, grupo: "Cadastros", descricao: "Certificados A1" },
     ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users, grupo: "Sistemas", descricao: "Acesso da equipe" }] : []),
     { para: "/configuracoes", rotulo: "Configurações", icone: Settings, grupo: "Sistemas", descricao: "Integrações e preferências" },
+    { para: "/consumo-api", rotulo: "Consumo API", icone: Activity, grupo: "Sistemas", descricao: "Chamadas ao Integra Contador e valor estimado" },
   ];
   const grupos = [...new Set(itens.map((i) => i.grupo))];
   const atual = itens.find((i) => (i.para === "/" ? local.pathname === "/" : local.pathname.startsWith(i.para)));
@@ -99,6 +106,7 @@ export default function Layout() {
             <kbd className="ml-auto rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[10px] text-marca-200">Ctrl K</kbd>
           </button>
         )}
+        <CompetenciaMenu recolhido={recolhido} onExpandir={alternarMenu} />
 
         <nav className={`relative flex-1 overflow-y-auto pb-4 ${recolhido ? "px-2" : "px-3"}`}>
           {grupos.map((g) => {
@@ -177,6 +185,7 @@ export default function Layout() {
               <Bell className="h-[18px] w-[18px]" />
               {totalAlertas > 0 && <span className={`absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ring-2 ring-white ${altas ? "bg-rose-500" : "bg-amber-500"}`}>{totalAlertas > 99 ? "99+" : totalAlertas}</span>}
             </NavLink>
+            {competenciaNoTopo && <CompetenciaTopo />}
             <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} onEscolher={setEmpresaId} />
           </div>
         </header>

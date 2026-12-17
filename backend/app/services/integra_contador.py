@@ -23,6 +23,7 @@ import re
 import ssl
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 import httpx
 
@@ -72,7 +73,8 @@ class Tokens:
 
 class ClienteIntegra:
     def __init__(self, cnpj_contratante: str, consumer_key: str = "", consumer_secret: str = "",
-                 ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 90):
+                 ssl_ctx: ssl.SSLContext | None = None, modo_teste: bool = False, timeout: float = 90,
+                 ao_chamar: Callable[[dict], None] | None = None):
         self.cnpj = cnpj_contratante
         self.key = limpa_credencial(consumer_key)
         self.secret = limpa_credencial(consumer_secret)
@@ -80,6 +82,8 @@ class ClienteIntegra:
         self.modo_teste = modo_teste
         self.timeout = timeout
         self._tokens: Tokens | None = None
+        # v0.11.0: avisado a cada requisição ao gateway (Consumo API)
+        self.ao_chamar = ao_chamar
 
     def autenticar(self) -> Tokens:
         if self.modo_teste:
@@ -106,6 +110,24 @@ class ClienteIntegra:
     def chamar(self, cnpj_contribuinte: str, id_sistema: str, id_servico: str, dados: dict,
                versao: str = "1.0") -> dict:
         tok = self.autenticar()
+        registro = {"cnpj": cnpj_contribuinte, "sistema": id_sistema, "servico": id_servico,
+                    "demonstracao": self.modo_teste, "ok": False, "status_http": None, "mensagem": None}
+        try:
+            js = self._chamar(tok, cnpj_contribuinte, id_sistema, id_servico, dados, versao, registro)
+            registro["ok"] = True
+            return js
+        except Exception as ex:
+            registro["mensagem"] = str(ex)[:300]
+            raise
+        finally:
+            if self.ao_chamar:
+                try:
+                    self.ao_chamar(registro)
+                except Exception:  # noqa: BLE001 - registrar o consumo nunca pode derrubar a operação
+                    pass
+
+    def _chamar(self, tok: Tokens, cnpj_contribuinte: str, id_sistema: str, id_servico: str, dados: dict,
+                versao: str, registro: dict) -> dict:
         acao = ACAO_POR_SERVICO.get(id_servico, "Consultar")
         base = URL_GATEWAY_TRIAL if self.modo_teste else URL_GATEWAY
         corpo = {
@@ -123,6 +145,7 @@ class ClienteIntegra:
                    "Content-Type": "application/json"}
         with httpx.Client(verify=self.ssl_ctx or True, timeout=self.timeout) as http:
             r = http.post(f"{base}/{acao}", json=corpo, headers=headers)
+        registro["status_http"] = r.status_code
         try:
             js = r.json()
         except ValueError:

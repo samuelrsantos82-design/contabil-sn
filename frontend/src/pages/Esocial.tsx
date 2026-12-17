@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CloudDownload, Download, Search, Upload, Users } from "lucide-react";
 import { api, baixar, brl, fmtCnpj, fmtComp } from "../api";
-import { useApp } from "../contexto";
+import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 
 type Linha = {
@@ -17,16 +17,10 @@ const ORIGEM: Record<string, [string, "verde" | "azul" | "slate" | "amarelo"]> =
   manual: ["Digitado", "slate"],
 };
 
-function mesAnterior() {
-  const d = new Date();
-  const m = new Date(d.getFullYear(), d.getMonth() - 1, 1);
-  return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, "0")}`;
-}
-
 export default function Esocial() {
   const { empresa, todas } = useApp();
   const avisar = useAviso();
-  const [comp, setComp] = useState(mesAnterior());
+  const [comp] = useCompetencia();
   const [dados, setDados] = useState<Resp | null>(null);
   const [valores, setValores] = useState<Record<number, string>>({});
   const [busca, setBusca] = useState("");
@@ -100,7 +94,6 @@ export default function Esocial() {
         titulo="eSocial · Folha de salários"
         subtitulo="A folha informada aqui é usada no RBT12, no Fator R e enviada ao PGDAS-D"
         acoes={<>
-          <div className="w-44"><input type="month" className="input" value={comp} onChange={(e) => setComp(e.target.value)} /></div>
           <Botao variante="secundario" icone={<Download className="h-4 w-4" />} onClick={() => baixar(`/api/esocial/planilha?competencia=${comp}`, `folha_${comp}.xlsx`)}>Baixar planilha</Botao>
           <input ref={arquivo} type="file" accept=".xlsx" hidden onChange={(e) => importar(e.target.files)} />
           <Botao icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar planilha</Botao>

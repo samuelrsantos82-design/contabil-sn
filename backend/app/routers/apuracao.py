@@ -12,6 +12,7 @@ from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, ReceitaHistor
 from ..security import decifra, usuario_atual
 from ..services import simples
 from ..services.certificados import contexto_ssl
+from ..services.consumo_api import registrador
 from ..services.integra_contador import (ClienteIntegra, ErroIntegra, montar_declaracao, pede_retificadora,
                                         valor_devido)
 
@@ -266,12 +267,12 @@ def cliente_integra(db: Session) -> ClienteIntegra:
     if not cfg:
         raise HTTPException(400, "Configure o Integra Contador em Configurações")
     if cfg.modo_teste:
-        return ClienteIntegra(cfg.cnpj_contratante, modo_teste=True)
+        return ClienteIntegra(cfg.cnpj_contratante, modo_teste=True, ao_chamar=registrador(db))
     if not cfg.certificado:
         raise HTTPException(400, "Selecione o certificado do escritório nas configurações do Integra Contador")
     ctx = contexto_ssl(decifra(cfg.certificado.pfx_cripto), decifra(cfg.certificado.senha_cripto).decode())
     return ClienteIntegra(cfg.cnpj_contratante, decifra(cfg.consumer_key_cripto).decode(),
-                          decifra(cfg.consumer_secret_cripto).decode(), ctx)
+                          decifra(cfg.consumer_secret_cripto).decode(), ctx, ao_chamar=registrador(db))
 
 
 class PedidoSerpro(BaseModel):
