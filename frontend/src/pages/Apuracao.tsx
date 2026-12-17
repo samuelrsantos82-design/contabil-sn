@@ -142,7 +142,7 @@ export default function Apuracao() {
 
   return (
     <>
-      <Cabecalho sobretitulo="Rotina" titulo="Apuração do Simples Nacional"
+      <Cabecalho sobretitulo="Tributário" titulo="Apuração do Simples Nacional"
         subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
         acoes={<>
           <SeletorCompetencia comp={comp} setComp={setComp} />
@@ -405,7 +405,7 @@ function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: st
 
   return (
     <>
-      <Cabecalho sobretitulo="Rotina" titulo="Apuração em lote" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · marque as empresas e escolha a operação`}
+      <Cabecalho sobretitulo="Tributário" titulo="Apuração em lote" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · marque as empresas e escolha a operação`}
         acoes={<SeletorCompetencia comp={comp} setComp={setComp} />} />
       {linhas && (
         <>

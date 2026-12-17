@@ -99,6 +99,33 @@ def ler_nfse(xml: str) -> DadosNFSe:
     )
 
 
+def endereco_tomador(xml: str) -> dict:
+    """Endereço do tomador informado na DPS (grupo toma/end). Campos ausentes ficam None."""
+    from .municipios import nome_municipio, uf_do_codigo
+    try:
+        raiz = fromstring(xml.encode("utf-8"))
+    except Exception:  # noqa: BLE001 - XML ilegível: sem endereço
+        return {}
+    toma = raiz.find(".//{*}infDPS/{*}toma")
+    end = toma.find("{*}end") if toma is not None else None
+    if end is None:
+        return {}
+    lgr = _t(end, "xLgr")
+    if lgr:
+        lgr += f", {_t(end, 'nro')}" if _t(end, "nro") else ""
+        lgr += f" - {_t(end, 'xBairro')}" if _t(end, "xBairro") else ""
+        lgr = lgr[:200]
+    nac = end.find("{*}endNac")
+    if nac is not None:
+        cmun = _t(nac, "cMun")
+        cep = "".join(c for c in (_t(nac, "CEP") or "") if c.isdigit())
+        return {"cep": cep if len(cep) == 8 else None, "logradouro": lgr,
+                "cod_municipio": cmun, "municipio": nome_municipio(cmun), "uf": uf_do_codigo(cmun), "pais": "Brasil"}
+    ext = end.find("{*}endExt")
+    return {"cep": None, "logradouro": lgr, "cod_municipio": None,
+            "municipio": _t(ext, "xCidade"), "uf": None, "pais": _t(ext, "cPais")}
+
+
 def chave_cancelada(xml: str) -> str | None:
     """Se o XML for um evento de cancelamento, devolve a chave da NFS-e cancelada."""
     raiz = fromstring(xml.encode("utf-8"))
