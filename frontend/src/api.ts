@@ -69,6 +69,17 @@ export const fmtComp = (c: string) => {
   const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   return `${nomes[Number(m) - 1]}/${a}`;
 };
+export const fmtCompLongo = (c: string) => {
+  const [a, m] = c.split("-");
+  const nomes = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+  return `${nomes[Number(m) - 1]}/${a}`;
+};
+/** Mês anterior (d = -1) ou seguinte (d = 1) de uma competência AAAA-MM. */
+export const mesVizinho = (c: string, d: number) => {
+  const [a, m] = c.split("-").map(Number);
+  const x = new Date(a, m - 1 + d, 1);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
+};
 export const compAtual = () => {
   const d = new Date();
   d.setMonth(d.getMonth() - 1); // normalmente apura-se o mês anterior

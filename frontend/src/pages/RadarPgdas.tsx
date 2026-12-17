@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, ChevronDown, CloudDownload, Download, FileCheck2, FileText, Hash, Loader2, Radar, Receipt, ScrollText, Search, Square, X } from "lucide-react";
-import { api, ApiError, compAtual, compararCodigo, fmtCnpj, fmtComp } from "../api";
-import { useApp } from "../contexto";
+import { api, ApiError, compararCodigo, fmtCnpj, fmtComp } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, CabecalhoOrdenavel, Cartao, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
 
 type TipoDoc = "recibo" | "declaracao" | "extrato" | "das";
@@ -46,8 +46,8 @@ export default function RadarPgdas() {
   useEffect(() => { setEmpresaId(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const avisar = useAviso();
   const [periodo, setPeriodo] = useState<"mensal" | "anual">("mensal");
-  const [comp, setComp] = useState(compAtual());
-  const [ano, setAno] = useState(Number(compAtual().slice(0, 4)));
+  const [comp, setComp] = useCompetencia();
+  const [ano, setAno] = useState(Number(comp.slice(0, 4)));
   const [linhas, setLinhas] = useState<Linha[] | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [porPagina, setPorPagina] = useState(25);

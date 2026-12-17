@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, BadgeAlert, CalendarClock, CheckCircle2, FileWarning, Gauge, KeyRound, Loader2, Percent, Scale, Search, ShieldAlert, Tags } from "lucide-react";
-import { Alerta, api, compAtual, fmtCnpj, fmtComp, Gravidade, ResumoAlertas } from "../api";
-import { useApp } from "../contexto";
+import { Alerta, api, fmtCnpj, fmtComp, Gravidade, ResumoAlertas } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Cabecalho, Cartao, Kpi, Vazio } from "../components/ui";
 
 export const GRAVIDADE: Record<Gravidade, { rotulo: string; ponto: string; selo: string; borda: string }> = {
@@ -24,7 +24,7 @@ export const CATEGORIAS: Record<string, { rotulo: string; icone: typeof Tags }> 
 export default function Alertas() {
   const { empresa, todas, setEmpresaId } = useApp();
   const navegar = useNavigate();
-  const [comp, setComp] = useState(compAtual());
+  const [comp] = useCompetencia();
   const [dados, setDados] = useState<ResumoAlertas | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [gravidade, setGravidade] = useState<Gravidade | null>(null);
@@ -72,7 +72,6 @@ export default function Alertas() {
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Buscar empresa ou alerta" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </div>
-          <div className="w-44"><input type="month" className="input" value={comp} onChange={(e) => e.target.value && setComp(e.target.value)} /></div>
         </>} />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

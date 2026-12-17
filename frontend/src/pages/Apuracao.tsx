@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  AlertTriangle, BadgeCheck, Calculator, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleX, FileDown,
+  AlertTriangle, BadgeCheck, Calculator, CheckCircle2, CircleAlert, CircleCheck, CircleX, FileDown,
   FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet, Zap,
 } from "lucide-react";
-import { api, baixar, brl, compAtual, fmtCnpj, fmtComp, pct } from "../api";
-import { useApp } from "../contexto";
+import { api, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, ItemMenu, MenuAcoes, Modal, Selo, useAviso, Vazio } from "../components/ui";
 import { SERIES } from "../components/graficos";
 
@@ -31,29 +31,18 @@ const SITUACAO: Record<string, [string, "slate" | "azul" | "verde"]> = {
 };
 const TRIBUTOS = ["IRPJ", "CSLL", "COFINS", "PIS", "CPP", "ICMS", "IPI", "ISS"];
 
-const mesVizinho = (c: string, d: number) => {
-  const [a, m] = c.split("-").map(Number);
-  const x = new Date(a, m - 1 + d, 1);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
-};
-
-/** Competência com setas para o mês anterior e o seguinte. */
-export function SeletorCompetencia({ comp, setComp }: { comp: string; setComp: (c: string) => void }) {
-  return (
-    <div className="flex items-center rounded-xl border border-slate-200 bg-white shadow-xs">
-      <button className="rounded-l-xl px-2 py-2 text-slate-500 hover:bg-slate-50" onClick={() => setComp(mesVizinho(comp, -1))} title="Mês anterior"><ChevronLeft className="h-4 w-4" /></button>
-      <input type="month" className="w-40 border-x border-slate-200 bg-transparent px-2 py-1.5 text-center text-sm outline-none" value={comp} onChange={(e) => e.target.value && setComp(e.target.value)} />
-      <button className="rounded-r-xl px-2 py-2 text-slate-500 hover:bg-slate-50" onClick={() => setComp(mesVizinho(comp, 1))} title="Próximo mês"><ChevronRight className="h-4 w-4" /></button>
-    </div>
-  );
-}
 
 export default function Apuracao() {
   const { empresa, todas, setEmpresaId } = useApp();
   const avisar = useAviso();
   const navegar = useNavigate();
-  const [params] = useSearchParams();
-  const [comp, setComp] = useState(params.get("comp") || compAtual());
+  const [params, setParams] = useSearchParams();
+  const [comp, setComp] = useCompetencia();
+  // Link vindo de outra tela (ex.: Alertas) com ?comp=AAAA-MM: troca só nesta tela
+  useEffect(() => {
+    const c = params.get("comp");
+    if (c) { setComp(c); setParams({}, { replace: true }); }
+  }, [params, setComp, setParams]);
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState("");
   const [confirmar, setConfirmar] = useState<"" | "original" | "retificadora">("");
@@ -115,7 +104,7 @@ export default function Apuracao() {
     a.click();
   };
 
-  if (todas) return <ApuracaoTodas comp={comp} setComp={setComp} abrir={setEmpresaId} />;
+  if (todas) return <ApuracaoTodas comp={comp} abrir={setEmpresaId} />;
   if (!empresa) return <Vazio icone={<Calculator />} titulo="Cadastre uma empresa primeiro" />;
   const c = previa?.calculo;
   const s = previa?.salva;
@@ -152,7 +141,6 @@ export default function Apuracao() {
       <Cabecalho sobretitulo="Tributário" titulo="Apuração do Simples Nacional"
         subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
         acoes={<>
-          <SeletorCompetencia comp={comp} setComp={setComp} />
           {!fechada && <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar}>{s ? "Recalcular" : "Calcular e salvar"}</Botao>}
           {!fechada
             ? <Botao variante="secundario" icone={<Lock className="h-4 w-4" />} carregando={ocupado === "fechar"} onClick={fechar} title="Congela valores e notas desta competência">Fechar apuração</Botao>
@@ -381,7 +369,7 @@ type LinhaTodas = {
 };
 type Resultado = { ok: number; erro: number; resultados: { empresa_id: number; razao_social: string; ok: boolean; mensagem: string }[] };
 
-function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: string) => void; abrir: (id: number) => void }) {
+function ApuracaoTodas({ comp, abrir }: { comp: string; abrir: (id: number) => void }) {
   const avisar = useAviso();
   const [linhas, setLinhas] = useState<LinhaTodas[] | null>(null);
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set());
@@ -424,8 +412,7 @@ function ApuracaoTodas({ comp, setComp, abrir }: { comp: string; setComp: (c: st
 
   return (
     <>
-      <Cabecalho sobretitulo="Tributário" titulo="Apuração em lote" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · marque as empresas e escolha a operação`}
-        acoes={<SeletorCompetencia comp={comp} setComp={setComp} />} />
+      <Cabecalho sobretitulo="Tributário" titulo="Apuração em lote" subtitulo={`Todas as empresas${linhas ? ` (${linhas.length})` : ""} · ${fmtComp(comp)} · marque as empresas e escolha a operação`} />
       {linhas && (
         <>
           <div className="mb-6 grid gap-4 sm:grid-cols-4">

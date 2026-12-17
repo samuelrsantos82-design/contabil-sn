@@ -300,3 +300,20 @@ class ConfigIntegra(Base):
     modo_teste: Mapped[bool] = mapped_column(Boolean, default=True)
 
     certificado: Mapped[Certificado | None] = relationship()
+
+
+class ConsumoApi(Base):
+    """v0.11.0: cada chamada feita ao Integra Contador (SERPRO), para acompanhar o
+    consumo e estimar o valor da fatura (o SERPRO cobra por requisição)."""
+    __tablename__ = "consumo_api"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data_hora: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, index=True)
+    empresa_id: Mapped[int | None] = mapped_column(ForeignKey("empresas.id", ondelete="SET NULL"), index=True)
+    cnpj_contribuinte: Mapped[str] = mapped_column(String(14))
+    sistema: Mapped[str] = mapped_column(String(20))  # PGDASD
+    servico: Mapped[str] = mapped_column(String(40))  # TRANSDECLARACAO11, GERARDAS12...
+    categoria: Mapped[str] = mapped_column(String(12))  # consulta | emissao | declaracao
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    status_http: Mapped[int | None] = mapped_column(Integer)
+    mensagem: Mapped[str | None] = mapped_column(String(300))
+    demonstracao: Mapped[bool] = mapped_column(Boolean, default=False)

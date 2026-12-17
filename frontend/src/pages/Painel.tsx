@@ -2,8 +2,8 @@ import { ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CalendarClock, CheckCircle2, Hash, Search, ShieldCheck, Wallet, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, brl, compAtual, compararCodigo, fmtComp, ResumoAlertas } from "../api";
-import { useApp } from "../contexto";
+import { api, brl, compararCodigo, fmtComp, ResumoAlertas } from "../api";
+import { useApp, useCompetencia } from "../contexto";
 import { Cartao, Kpi } from "../components/ui";
 import { Anel } from "../components/graficos";
 import { CATEGORIAS, GRAVIDADE } from "./Alertas";
@@ -39,7 +39,7 @@ export default function Painel() {
   const { setEmpresaId, usuario, empresa, todas } = useApp();
   const [filtroStatus, setFiltroStatus] = useState<StatusId | null>(null);
   const navegar = useNavigate();
-  const [comp, setComp] = useState(compAtual());
+  const [comp, setComp] = useCompetencia();
   const [dados, setDados] = useState<Esteira | null>(null);
   // filtro da tabela Fluxo das atividades (Código e Razão social) e ordenação das colunas
   const [buscaCodigo, setBuscaCodigo] = useState("");

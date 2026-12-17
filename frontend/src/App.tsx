@@ -22,6 +22,7 @@ import Contadores from "./pages/Contadores";
 import Tomadores from "./pages/Tomadores";
 import RadarPgdas from "./pages/RadarPgdas";
 import EmBreve from "./pages/EmBreve";
+import ConsumoApi from "./pages/ConsumoApi";
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -64,6 +65,7 @@ export default function App() {
                 <Route path="certificados" element={<Certificados />} />
                 {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}
                 <Route path="configuracoes" element={<Configuracoes />} />
+                <Route path="consumo-api" element={<ConsumoApi />} />
                 <Route path="*" element={<Navigate to="/" />} />
               </Route>
             </Routes>
