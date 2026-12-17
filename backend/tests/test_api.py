@@ -18,11 +18,11 @@ def test_fluxo_completo(client):
     assert r.status_code == 200, r.text
     cert_id = r.json()["id"]
 
-    r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
                                            "data_abertura": "2020-01-01"})
     assert r.status_code == 200, r.text
     eid = r.json()["id"]
-    assert client.post("/api/empresas", json={"cnpj": "11222333000180", "razao_social": "X"}).status_code == 422
+    assert client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000180", "razao_social": "X"}).status_code == 422
 
     arquivos = [("arquivos", (f"n{i}.xml", nfse(chave=str(i), numero=str(i), comp=c, valor=v, ret=ret).encode(), "text/xml"))
                 for i, (c, v, ret) in enumerate([("2026-10", "10000.00", "1"), ("2026-10", "5000.00", "2"),
@@ -59,9 +59,9 @@ def test_esteira(client):
     login(client)
     cert = client.post("/api/certificados", files={"arquivo": ("c.pfx", gera_pfx(), "application/x-pkcs12")}, data={"senha": "1234"}).json()
     client.put("/api/sistema/integra-contador", json={"cnpj_contratante": "11222333000181", "certificado_id": cert["id"]})
-    eid = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A",
+    eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "A",
                                              "cnaes": [{"codigo": "6201501", "descricao": "Software", "principal": True}]}).json()["id"]
-    client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "B"})
+    client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45997418000153", "razao_social": "B"})
     client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-11").encode(), "text/xml"))])
     r = client.get("/api/esteira", params={"competencia": "2026-11"}).json()
     etapas = {c["razao_social"]: c["etapa"] for c in r["cartoes"]}
@@ -79,8 +79,8 @@ def test_todas_as_empresas_e_sem_nf(client):
     from app import db as dbm
     from app.models import Empresa
     login(client)
-    a = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "Prestadora"}).json()["id"]
-    b = client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "Tomadora"}).json()["id"]
+    a = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "Prestadora"}).json()["id"]
+    b = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45997418000153", "razao_social": "Tomadora"}).json()["id"]
     # importação geral: a nota vai para as duas (emitida na A, recebida na B)
     r = client.post("/api/empresas/0/importar-xml", files=[("arquivos", ("n.xml", nfse().encode(), "text/xml"))])
     assert r.json()["nova"] == 1
@@ -102,7 +102,7 @@ def test_todas_as_empresas_e_sem_nf(client):
 
 def test_historico_parcial_e_folha_obrigatoria(client):
     login(client)
-    eid = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "P", "anexo_padrao": "III",
+    eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "P", "anexo_padrao": "III",
                                              "data_abertura": "2020-01-01"}).json()["id"]
     client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-10").encode(), "text/xml"))])
     # só a folha: a receita do mês continua vindo das notas
@@ -143,8 +143,8 @@ def test_status_do_fluxo_no_painel(client):
     from app import db as dbm
     from app.models import Apuracao, Empresa
     login(client)
-    a = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A", "codigo": "2"}).json()["id"]
-    b = client.post("/api/empresas", json={"cnpj": "45997418000153", "razao_social": "B", "codigo": "10"}).json()["id"]
+    a = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "A", "codigo": "2"}).json()["id"]
+    b = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45997418000153", "razao_social": "B", "codigo": "10"}).json()["id"]
     client.post(f"/api/empresas/{a}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-10").encode(), "text/xml"))])
     client.post(f"/api/empresas/{a}/apuracoes/2026-10")
     # busca no portal sem certificado: fica registrado como erro na etapa Notas

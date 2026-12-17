@@ -2,6 +2,7 @@
 import io
 import re
 import unicodedata
+from datetime import date, datetime
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -33,13 +34,14 @@ def modelo() -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Empresas"
-    _cabecalho(ws, ["Código", "CNPJ"], {1: 12, 2: 22})
-    ws.append(["001", "00.000.000/0001-91"])
+    _cabecalho(ws, ["Código", "CNPJ", "Competência início"], {1: 12, 2: 22, 3: 20})
+    ws.append(["001", "00.000.000/0001-91", "01/2024"])
     for c in ws[2]:
         c.font = Font(italic=True, color="94A3B8")
     ws2 = wb.create_sheet("Instruções")
     for linha in [
-        "Preencha uma empresa por linha. Só as colunas Código e CNPJ são necessárias.",
+        "Preencha uma empresa por linha com Código, CNPJ e Competência início (mês/ano, ex. 01/2024).",
+        "A Competência início é obrigatória para empresas novas: a empresa só aparece nas telas a partir dela.",
         "O sistema consulta o CNPJ na base pública da Receita (OpenCNPJ) e preenche razão social,",
         "data de início, endereço e os CNAEs. O anexo e o Fator R vêm da classificação do menu CNAE.",
         "Apague a linha de exemplo antes de importar.",
@@ -51,8 +53,27 @@ def modelo() -> bytes:
     return buf.getvalue()
 
 
+def competencia_celula(v) -> date | None:
+    """Lê a Competência início de uma célula: data do Excel, "MM/AAAA", "AAAA-MM" ou "DD/MM/AAAA".
+    Devolve o dia 1º do mês; None se vazia. ValueError se não der para ler."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, (datetime, date)):
+        return date(v.year, v.month, 1)
+    t = str(v).strip()
+    for padrao, ordem in ((r"(\d{1,2})/(\d{4})", "ma"), (r"(\d{4})-(\d{1,2})(?:-\d{1,2})?", "am"),
+                          (r"\d{1,2}/(\d{1,2})/(\d{4})", "ma")):
+        m = re.fullmatch(padrao, t)
+        if m:
+            mes, ano = (m.group(1), m.group(2)) if ordem == "ma" else (m.group(2), m.group(1))
+            if 1 <= int(mes) <= 12:
+                return date(int(ano), int(mes), 1)
+    raise ValueError(f"Competência início inválida ({t}): use mês/ano, ex. 01/2024")
+
+
 def ler_importacao(conteudo: bytes) -> list[dict]:
-    """Devolve [{linha, codigo, cnpj}] a partir da primeira aba com colunas Código e CNPJ."""
+    """Devolve [{linha, codigo, cnpj, competencia_inicio}] a partir da primeira aba com a coluna CNPJ.
+    competencia_inicio é date, None (coluna vazia) ou a mensagem de erro (str)."""
     wb = load_workbook(io.BytesIO(conteudo), read_only=True, data_only=True)
     for ws in wb.worksheets:
         linhas = list(ws.iter_rows(values_only=True))
@@ -61,6 +82,8 @@ def ler_importacao(conteudo: bytes) -> list[dict]:
             if "cnpj" in nomes:
                 ic = nomes.index("cnpj")
                 icod = next((j for j, n in enumerate(nomes) if n in ("codigo", "cod", "codigoempresa")), None)
+                icomp = next((j for j, n in enumerate(nomes) if n in ("competenciainicio", "competenciainicial",
+                                                                      "clientedesde")), None)
                 saida = []
                 for n, lin in enumerate(linhas[i + 1:], start=i + 2):
                     if not lin or ic >= len(lin) or lin[ic] in (None, ""):
@@ -71,8 +94,12 @@ def ler_importacao(conteudo: bytes) -> list[dict]:
                     cod = lin[icod] if icod is not None and icod < len(lin) else None
                     if isinstance(cod, float) and cod.is_integer():
                         cod = int(cod)
+                    try:
+                        comp = competencia_celula(lin[icomp]) if icomp is not None and icomp < len(lin) else None
+                    except ValueError as ex:
+                        comp = str(ex)
                     saida.append({"linha": n, "codigo": str(cod).strip() if cod not in (None, "") else None,
-                                  "cnpj": cnpj})
+                                  "cnpj": cnpj, "competencia_inicio": comp})
                 return saida
     raise ValueError("Não encontrei a coluna CNPJ na planilha. Use o modelo disponível no sistema.")
 
@@ -97,19 +124,21 @@ def exportar(empresas, cnaes_por_codigo: dict) -> bytes:
     ws = wb.active
     ws.title = "Empresas"
     max_sec = max((sum(1 for c in e.cnaes if not c.principal) for e in empresas), default=0)
-    colunas = ["Código", "CNPJ", "Razão Social", "Nome Fantasia", "Data Início Atividades", "Município", "UF",
-               "Anexo Padrão", "CNAE Principal", "Fator R", "Anexo"]
+    colunas = ["Código", "CNPJ", "Razão Social", "Nome Fantasia", "Data Início Atividades", "Competência início",
+               "Município", "UF", "Anexo Padrão", "CNAE Principal", "Fator R", "Anexo"]
     for i in range(1, max_sec + 1):
         colunas += [f"CNAE Secundário {i}", "Fator R", "Anexo"]
-    larg = {1: 10, 2: 20, 3: 40, 4: 28, 5: 14, 6: 22, 7: 5, 8: 18}
-    for i in range(9, len(colunas) + 1, 3):
+    larg = {1: 10, 2: 20, 3: 40, 4: 28, 5: 14, 6: 12, 7: 22, 8: 5, 9: 18}
+    for i in range(10, len(colunas) + 1, 3):
         larg[i], larg[i + 1], larg[i + 2] = 55, 9, 22
     _cabecalho(ws, colunas, larg)
     for e in empresas:
         cnpj = e.cnpj
         anexo_padrao = "III ou V (Fator R)" if e.fator_r else f"Anexo {e.anexo_padrao}"
         linha = [e.codigo, f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}", e.razao_social,
-                 e.nome_fantasia, e.data_abertura, e.municipio, e.uf, anexo_padrao]
+                 e.nome_fantasia, e.data_abertura,
+                 e.competencia_inicio.strftime("%m/%Y") if e.competencia_inicio else None,
+                 e.municipio, e.uf, anexo_padrao]
         ordenados = sorted(e.cnaes, key=lambda c: (not c.principal, c.codigo))
         if not ordenados or not ordenados[0].principal:
             linha += ["", "", ""]

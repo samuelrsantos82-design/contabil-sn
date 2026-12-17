@@ -11,7 +11,7 @@ END_TOMA = ("<end><endNac><cMun>3170206</cMun><CEP>38400100</CEP></endNac>"
 
 
 def _empresa(client, **extra):
-    r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
                                            "municipio": "SAO PAULO", "uf": "SP", **extra})
     assert r.status_code == 200, r.text
     return r.json()

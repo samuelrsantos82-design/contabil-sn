@@ -4,7 +4,7 @@ from app.services import opencnpj
 
 
 def _empresa(client, **extra):
-    r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
                                            "data_abertura": "2020-01-01", "municipio": "SAO PAULO", "uf": "SP", **extra})
     assert r.status_code == 200, r.text
     return r.json()
@@ -22,7 +22,7 @@ def test_contador_cadastro_e_padrao(client):
     # o primeiro contador vira o responsável das empresas sem contador
     assert client.get(f"/api/empresas/{e['id']}").json()["contador"]["nome"] == "Ana Souza"
     # empresa nova recebe o único contador por padrão
-    e2 = client.post("/api/empresas", json={"cnpj": "45.997.418/0001-53", "razao_social": "Outra"}).json()
+    e2 = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45.997.418/0001-53", "razao_social": "Outra"}).json()
     assert e2["contador_id"] == c["id"]
     assert client.post("/api/contadores", json={"nome": "Ana 2", "cpf": "52998224725"}).status_code == 400
     lista = client.get("/api/contadores").json()

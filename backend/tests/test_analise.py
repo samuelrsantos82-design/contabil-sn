@@ -5,7 +5,7 @@ from tests.test_api import login
 
 
 def _empresa(client, **extra):
-    r = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
                                            "data_abertura": "2020-01-01", **extra})
     assert r.status_code == 200, r.text
     return r.json()["id"]

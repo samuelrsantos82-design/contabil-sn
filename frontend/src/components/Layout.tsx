@@ -4,9 +4,9 @@ import {
   LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, compararCodigo, Empresa, fmtCnpj, ResumoAlertas } from "../api";
-import { CompetenciaMenu, CompetenciaTopo, TELAS_COMPETENCIA_TOPO } from "./Competencia";
-import { useApp } from "../contexto";
+import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
+import { CompetenciaMenu, CompetenciaTopo, TELAS_COMPETENCIA_TOPO, telaComCompetencia } from "./Competencia";
+import { useApp, useCompetencia } from "../contexto";
 
 type Atualizacao = { disponivel: boolean; versao_nova?: string; download?: string };
 type Item = { para: string; rotulo: string; icone: typeof Bell; grupo: string; descricao: string; selo?: number };
@@ -14,7 +14,7 @@ type Item = { para: string; rotulo: string; icone: typeof Bell; grupo: string; d
 const iniciais = (nome?: string) => (nome ?? "").replace(/\b(LTDA|ME|EPP|S\/?A|S\/S|EIRELI)\b/gi, "").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 export default function Layout() {
-  const { usuario, setUsuario, empresas, empresa, todas, setEmpresaId, competencia, setCompTela } = useApp();
+  const { usuario, setUsuario, empresas, empresa, todas, setEmpresaId, competencia, setCompTela, setCompFiltro, empresaForaDaComp, todasEmpresas } = useApp();
   const [versao, setVersao] = useState("");
   const [atualizacao, setAtualizacao] = useState<Atualizacao | null>(null);
   const [alertas, setAlertas] = useState<ResumoAlertas | null>(null);
@@ -36,6 +36,10 @@ export default function Layout() {
     setCompTela((t) => (t && t.tela === local.pathname ? t : null));
   }, [local.pathname, setCompTela]);
   const competenciaNoTopo = TELAS_COMPETENCIA_TOPO.some((t) => local.pathname.startsWith(t));
+  // Nas telas com competência só aparecem as empresas que já eram clientes nela (Competência início)
+  const [compDaTela] = useCompetencia();
+  const comCompetencia = telaComCompetencia(local.pathname);
+  useEffect(() => { setCompFiltro(comCompetencia ? compDaTela : null); }, [comCompetencia, compDaTela, setCompFiltro]);
 
   // Ctrl+K / Cmd+K abre a busca rápida
   useEffect(() => {
@@ -186,10 +190,24 @@ export default function Layout() {
               {totalAlertas > 0 && <span className={`absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ring-2 ring-white ${altas ? "bg-rose-500" : "bg-amber-500"}`}>{totalAlertas > 99 ? "99+" : totalAlertas}</span>}
             </NavLink>
             {competenciaNoTopo && <CompetenciaTopo />}
-            <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} onEscolher={setEmpresaId} />
+            <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} onEscolher={setEmpresaId} nenhumaCadastrada={todasEmpresas.length === 0} />
           </div>
         </header>
-        <main className="mx-auto max-w-[1400px] px-8 py-8 print:max-w-none print:p-0"><Outlet /></main>
+        <main className="mx-auto max-w-[1400px] px-8 py-8 print:max-w-none print:p-0">
+          {comCompetencia && (empresaForaDaComp || (todasEmpresas.length > 0 && empresas.length === 0)) && (
+            <div className="nao-imprimir mb-5 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+              <span className="flex-1">
+                {empresaForaDaComp
+                  ? <><b>{empresaForaDaComp.razao_social}</b> tem Competência início em {fmtComp(empresaForaDaComp.competencia_inicio!)} e não aparece em {fmtComp(compDaTela)}.</>
+                  : <>Nenhuma empresa era cliente em {fmtComp(compDaTela)} (Competência início posterior).</>}
+              </span>
+              {empresaForaDaComp && empresas.length > 0 && (
+                <button onClick={() => setEmpresaId(0)} className="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">Ver todas as empresas</button>
+              )}
+            </div>
+          )}
+          <Outlet />
+        </main>
       </div>
 
       {paleta && <BuscaRapida itens={itens} empresas={empresas} onFechar={() => setPaleta(false)} onEmpresa={setEmpresaId} />}
@@ -198,7 +216,7 @@ export default function Layout() {
 }
 
 /** Seletor de empresa com busca por código, nome ou CNPJ. */
-function SeletorEmpresa({ empresas, empresa, todas, onEscolher }: { empresas: Empresa[]; empresa?: Empresa; todas: boolean; onEscolher: (id: number) => void }) {
+function SeletorEmpresa({ empresas, empresa, todas, onEscolher, nenhumaCadastrada }: { empresas: Empresa[]; empresa?: Empresa; todas: boolean; onEscolher: (id: number) => void; nenhumaCadastrada: boolean }) {
   const [aberto, setAberto] = useState(false);
   const [termo, setTermo] = useState("");
   const caixa = useRef<HTMLDivElement>(null);
@@ -220,7 +238,7 @@ function SeletorEmpresa({ empresas, empresa, todas, onEscolher }: { empresas: Em
         </span>
         <span className="min-w-0">
           <span className="block max-w-72 truncate font-medium leading-tight text-slate-800">
-            {todas ? `Todas as empresas` : empresa ? `${empresa.codigo ? empresa.codigo + " · " : ""}${empresa.razao_social}` : "Nenhuma empresa cadastrada"}
+            {todas ? `Todas as empresas` : empresa ? `${empresa.codigo ? empresa.codigo + " · " : ""}${empresa.razao_social}` : nenhumaCadastrada ? "Nenhuma empresa cadastrada" : empresas.length ? "Escolha uma empresa" : "Nenhuma empresa nesta competência"}
           </span>
           <span className="block text-[11px] leading-tight text-slate-400">{todas ? `${empresas.length} empresa(s) ativas` : fmtCnpj(empresa?.cnpj)}</span>
         </span>

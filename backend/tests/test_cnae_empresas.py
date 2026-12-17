@@ -49,10 +49,10 @@ def test_importar_exportar_excel(client, monkeypatch):
     assert r.status_code == 200
     wb = Workbook()
     ws = wb.active
-    ws.append(["Código", "CNPJ"])
-    ws.append([1, "11.222.333/0001-81"])
-    ws.append(["002", 45997418000153])
-    ws.append(["003", "123"])
+    ws.append(["Código", "CNPJ", "Competência início"])
+    ws.append([1, "11.222.333/0001-81", "01/2024"])
+    ws.append(["002", 45997418000153, date(2024, 2, 1)])
+    ws.append(["003", "123", "01/2024"])
     buf = io.BytesIO()
     wb.save(buf)
     r = client.post("/api/empresas/excel/importar", files={"arquivo": ("e.xlsx", buf.getvalue(), "application/octet-stream")})
@@ -72,6 +72,8 @@ def test_importar_exportar_excel(client, monkeypatch):
     x = client.get("/api/empresas/excel/exportar")
     ws = load_workbook(io.BytesIO(x.content)).active
     cab = [c.value for c in ws[1]]
+    ic = cab.index("Competência início") + 1
+    assert {ws.cell(row=i, column=ic).value for i in (2, 3)} == {"01/2024", "02/2024"}
     assert cab[:3] == ["Código", "CNPJ", "Razão Social"] and "CNAE Principal" in cab and cab.count("Fator R") == 2
     linha = [c.value for c in ws[2]]
     assert linha[cab.index("CNAE Principal")].startswith("6920-6/01")
@@ -83,7 +85,7 @@ def test_importar_exportar_excel(client, monkeypatch):
 
 def test_anexo_manual_nao_e_sobrescrito(client, monkeypatch):
     login(client)
-    r = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A", "anexo_padrao": "I",
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "A", "anexo_padrao": "I",
                                            "anexo_manual": True,
                                            "cnaes": [{"codigo": "6920601", "descricao": "Contab", "principal": True}]})
     eid = r.json()["id"]
@@ -117,7 +119,7 @@ def test_analista_classifica(client, monkeypatch):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.setattr(analista, "classificar",
                         lambda pares, api_key=None, modelo=None: original(pares, modelo=modelo, cliente=falso))
-    client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A",
+    client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "A",
                                        "cnaes": [{"codigo": "6920601", "descricao": "Contab", "principal": True}]})
     assert client.post("/api/cnaes/analista", json={}).status_code == 400  # sem chave
     client.put("/api/sistema/analista", json={"api_key": "AIza-teste"})

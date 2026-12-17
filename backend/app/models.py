@@ -74,7 +74,11 @@ class Empresa(Base):
     telefone: Mapped[str | None] = mapped_column(String(60))
     email: Mapped[str | None] = mapped_column(String(160))
     natureza_juridica: Mapped[str | None] = mapped_column(String(160))
+    # Desde a v0.12.0 o cadastro usa competencia_inicio; a coluna antiga fica só para não perder dados.
     cliente_desde: Mapped[date | None] = mapped_column(Date)
+    # Competência início (mês/ano, gravada no dia 1º): a empresa só aparece nas telas
+    # com competência a partir deste mês. Vazia = aparece em todas as competências.
+    competencia_inicio: Mapped[date | None] = mapped_column(Date)
     capital_social: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     observacao: Mapped[str | None] = mapped_column(Text)
     contador_id: Mapped[int | None] = mapped_column(ForeignKey("contadores.id", ondelete="SET NULL"))
@@ -317,3 +321,16 @@ class ConsumoApi(Base):
     status_http: Mapped[int | None] = mapped_column(Integer)
     mensagem: Mapped[str | None] = mapped_column(String(300))
     demonstracao: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+def na_competencia(comp: date):
+    """Filtro das empresas que já eram clientes na competência (Competência início <= comp).
+    Empresas sem Competência início aparecem em todas as competências."""
+    from sqlalchemy import or_
+    ini = date(comp.year, comp.month, 1)
+    return or_(Empresa.competencia_inicio.is_(None), Empresa.competencia_inicio <= ini)
+
+
+def cliente_na_competencia(e: "Empresa", comp: date) -> bool:
+    """Mesma regra de na_competencia, para uma empresa já carregada."""
+    return e.competencia_inicio is None or e.competencia_inicio <= date(comp.year, comp.month, 1)

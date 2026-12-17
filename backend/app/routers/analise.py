@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Apuracao, Cnae, ConfigIntegra, Empresa, NotaFiscal, utc
+from ..models import Apuracao, Cnae, ConfigIntegra, Empresa, NotaFiscal, na_competencia, utc
 from ..security import usuario_atual
 from ..services import simples
 from .apuracao import _meses_anteriores, dados_apuracao, meses_rbt12
@@ -196,7 +196,7 @@ def alertas(competencia: str, db: Session = Depends(get_db)):
     cfg = db.scalar(select(ConfigIntegra))
     cert_escritorio = cfg.certificado if cfg else None
     lista = []
-    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True))):
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp))):
         lista += alertas_empresa(db, e, comp, cert_escritorio, agora)
     lista.sort(key=lambda x: (ORDEM[x["gravidade"]], x["codigo"] or "~", x["razao_social"]))
     resumo = {g: sum(1 for x in lista if x["gravidade"] == g) for g in ORDEM}

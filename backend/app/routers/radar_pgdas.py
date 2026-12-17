@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Apuracao, DocumentoPgdas, Empresa, RadarPgdas, utc
+from ..models import Apuracao, DocumentoPgdas, Empresa, RadarPgdas, cliente_na_competencia, utc
 from ..security import usuario_atual
 from ..services import radar_pgdas as rp
 from ..services.integra_contador import ErroIntegra
@@ -66,6 +66,8 @@ def listar(ano: int, mes: int | None = None, db: Session = Depends(get_db)):
     linhas = []
     for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
         for m in reversed(meses):
+            if not cliente_na_competencia(e, m):
+                continue  # ainda não era cliente nesta competência
             r, a = radar.get((e.id, m)), apur.get((e.id, m))
             transmitida = (r and utc(r.transmitida_em)) or (a and utc(a.transmitida_em)) or None
             linhas.append({

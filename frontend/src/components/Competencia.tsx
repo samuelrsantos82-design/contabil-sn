@@ -6,6 +6,14 @@ import { useApp, useCompetencia } from "../contexto";
 /** Telas cuja competência fica no alto, ao lado do filtro de empresas. */
 export const TELAS_COMPETENCIA_TOPO = ["/alertas", "/notas", "/apuracao", "/esocial", "/contabil/balancete"];
 
+/**
+ * Telas que trabalham com competência: nelas só aparecem as empresas que já eram
+ * clientes na competência da tela (Competência início igual ou anterior).
+ */
+const TELAS_COM_COMPETENCIA = [...TELAS_COMPETENCIA_TOPO, "/radar-pgdas", "/fator-r", "/relatorio"];
+export const telaComCompetencia = (caminho: string) =>
+  caminho === "/" || TELAS_COM_COMPETENCIA.some((t) => caminho.startsWith(t));
+
 /** Abre o seletor de mês nativo do navegador. */
 function abrirSeletor(input: HTMLInputElement | null) {
   if (!input) return;

@@ -33,7 +33,7 @@ const TRIBUTOS = ["IRPJ", "CSLL", "COFINS", "PIS", "CPP", "ICMS", "IPI", "ISS"];
 
 
 export default function Apuracao() {
-  const { empresa, todas, setEmpresaId } = useApp();
+  const { empresa, todas, setEmpresaId, todasEmpresas } = useApp();
   const avisar = useAviso();
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -105,7 +105,7 @@ export default function Apuracao() {
   };
 
   if (todas) return <ApuracaoTodas comp={comp} abrir={setEmpresaId} />;
-  if (!empresa) return <Vazio icone={<Calculator />} titulo="Cadastre uma empresa primeiro" />;
+  if (!empresa) return <Vazio icone={<Calculator />} titulo={todasEmpresas.length ? "Escolha uma empresa no seletor do topo" : "Cadastre uma empresa primeiro"} />;
   const c = previa?.calculo;
   const s = previa?.salva;
   const transmitida = s?.situacao === "transmitida";

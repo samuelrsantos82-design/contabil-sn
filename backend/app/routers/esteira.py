@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, utc
+from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, cliente_na_competencia, na_competencia, utc
 from ..security import usuario_atual
 
 router = APIRouter(prefix="/api/esteira", tags=["esteira"], dependencies=[Depends(usuario_atual)])
@@ -95,7 +95,7 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
     agora = datetime.now(timezone.utc)
     cfg = db.scalar(select(ConfigIntegra))
     cert_escritorio = cfg.certificado if cfg else None
-    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.razao_social)):
         a = apuracoes.get(e.id)
         if a and a.das_gerado_em:
             etapa = "concluido"
@@ -148,7 +148,7 @@ def apuracoes(competencia: str, db: Session = Depends(get_db)):
         raise HTTPException(400, "Competência deve estar no formato AAAA-MM")
     salvas = {a.empresa_id: a for a in db.scalars(select(Apuracao).where(Apuracao.competencia == comp))}
     linhas = []
-    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.razao_social)):
         a = salvas.get(e.id)
         try:
             res, qtd, _ = dados_apuracao(db, e, comp)
@@ -176,9 +176,17 @@ def apuracoes_lote(pedido: Lote, db: Session = Depends(get_db)):
     acoes = {"salvar": salvar, "fechar": fechar, "reabrir": reabrir}
     if pedido.operacao not in acoes:
         raise HTTPException(400, "Operação inválida")
+    try:
+        comp = date.fromisoformat(pedido.competencia + "-01")
+    except ValueError:
+        raise HTTPException(400, "Competência deve estar no formato AAAA-MM")
     resultados = []
     for eid in pedido.empresas:
         e = db.get(Empresa, eid)
+        if e and not cliente_na_competencia(e, comp):
+            resultados.append({"empresa_id": eid, "ok": False, "razao_social": e.razao_social,
+                               "mensagem": "A Competência início da empresa é posterior a esta competência"})
+            continue
         try:
             acoes[pedido.operacao](eid, pedido.competencia, db)
             resultados.append({"empresa_id": eid, "ok": True, "mensagem": "OK"})

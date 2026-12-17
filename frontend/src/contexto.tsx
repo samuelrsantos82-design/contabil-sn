@@ -1,11 +1,19 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { api, compAtual, Empresa, Usuario } from "./api";
 
 type Ctx = {
   usuario: Usuario | null;
   setUsuario: (u: Usuario | null) => void;
+  /** Empresas da tela: nas telas com competência, só as que já eram clientes nela (Competência início <= competência). */
   empresas: Empresa[];
+  /** Todas as empresas cadastradas, sem o filtro da competência. */
+  todasEmpresas: Empresa[];
+  /** Empresa escolhida no topo que não aparece nesta tela por causa da Competência início. */
+  empresaForaDaComp: Empresa | undefined;
+  /** Competência que filtra as empresas da tela atual (null = tela sem competência). */
+  compFiltro: string | null;
+  setCompFiltro: (c: string | null) => void;
   recarregarEmpresas: () => Promise<void>;
   empresaId: number | null;
   setEmpresaId: (id: number | null) => void;
@@ -21,10 +29,17 @@ type Ctx = {
 };
 
 const C = createContext<Ctx>(null!);
+
+/** A empresa já era cliente na competência? Sem Competência início, aparece em todas. */
+export const clienteNaCompetencia = (e: Empresa, comp: string) => !e.competencia_inicio || e.competencia_inicio <= comp;
 export const useApp = () => useContext(C);
 
 export function ProvedorApp({ usuario, setUsuario, children }: { usuario: Usuario | null; setUsuario: (u: Usuario | null) => void; children: ReactNode }) {
-  const [empresas, setEmpresas] = useState<Empresa[]>([]);
+  const [todasEmpresas, setEmpresas] = useState<Empresa[]>([]);
+  const [compFiltro, setCompFiltro] = useState<string | null>(null);
+  const empresas = useMemo(
+    () => (compFiltro ? todasEmpresas.filter((e) => clienteNaCompetencia(e, compFiltro)) : todasEmpresas),
+    [todasEmpresas, compFiltro]);
   const [empresaId, setEmpresaIdState] = useState<number | null>(() => {
     const v = localStorage.getItem("empresaId");
     return v === null || v === "" ? null : Number(v);
@@ -58,7 +73,9 @@ export function ProvedorApp({ usuario, setUsuario, children }: { usuario: Usuari
   };
 
   return (
-    <C.Provider value={{ usuario, setUsuario, empresas, recarregarEmpresas, empresaId, setEmpresaId, empresa: empresas.find((e) => e.id === empresaId), todas: empresaId === 0 && empresas.length > 0,
+    <C.Provider value={{ usuario, setUsuario, empresas, todasEmpresas, compFiltro, setCompFiltro, recarregarEmpresas, empresaId, setEmpresaId,
+      empresa: empresas.find((e) => e.id === empresaId), todas: empresaId === 0 && empresas.length > 0,
+      empresaForaDaComp: empresaId && !empresas.some((e) => e.id === empresaId) ? todasEmpresas.find((e) => e.id === empresaId) : undefined,
       competencia, setCompetencia, compTela, setCompTela }}>
       {children}
     </C.Provider>

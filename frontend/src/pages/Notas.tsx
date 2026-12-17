@@ -16,7 +16,7 @@ type Resp = { notas: Nota[]; totais: { quantidade: number; canceladas: number; v
 type Resumo = { nova: number; repetida: number; cancelada: number; ignorado: number; documentos?: number };
 
 export default function Notas() {
-  const { empresa, empresas, todas, recarregarEmpresas } = useApp();
+  const { empresa, empresas, todas, recarregarEmpresas, todasEmpresas } = useApp();
   const eid = todas ? 0 : empresa?.id;
   const [progresso, setProgresso] = useState("");
   const [falhas, setFalhas] = useState<{ nome: string; erro: string }[] | null>(null);
@@ -124,7 +124,7 @@ export default function Notas() {
     }
   };
 
-  if (!empresa && !todas) return <Vazio icone={<FileText />} titulo="Cadastre uma empresa primeiro" />;
+  if (!empresa && !todas) return <Vazio icone={<FileText />} titulo={todasEmpresas.length ? "Escolha uma empresa no seletor do topo" : "Cadastre uma empresa primeiro"} />;
 
   return (
     <>
