@@ -163,7 +163,16 @@ def test_status_do_fluxo_no_painel(client):
     assert st[a]["apuracao"] == {"status": "erro", "detalhe": "SN-Entregar: erro"}
     assert st[a]["transmissao"]["status"] == "aguardando"
     assert st[b]["notas"]["status"] == "erro" and "certificado" in st[b]["notas"]["detalhe"]
-    # salvar de novo a prévia limpa o erro e volta para "em execução"
+    # v0.15.0: salvar de novo a prévia não apaga o erro da etapa do SERPRO (fica registrado
+    # até a própria etapa dar certo)
+    client.post(f"/api/empresas/{a}/apuracoes/2026-10")
+    r = client.get("/api/esteira", params={"competencia": "2026-10"}).json()
+    assert next(c for c in r["cartoes"] if c["empresa_id"] == a)["status"]["apuracao"]["status"] == "erro"
+    with dbm._Session() as s:
+        ap = s.query(Apuracao).filter_by(empresa_id=a).one()
+        ap.erro_etapa = "apurar"
+        s.commit()
+    # o erro da própria etapa Apurar some quando ela dá certo
     client.post(f"/api/empresas/{a}/apuracoes/2026-10")
     r = client.get("/api/esteira", params={"competencia": "2026-10"}).json()
     assert next(c for c in r["cartoes"] if c["empresa_id"] == a)["status"]["apuracao"]["status"] == "execucao"

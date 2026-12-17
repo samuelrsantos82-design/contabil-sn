@@ -120,7 +120,7 @@ def _publica(a: Apuracao | None):
             "exige_retificadora": bool(a.exige_retificadora),
             "pgdas_valor": None if a.pgdas_valor is None else str(a.pgdas_valor),
             "pgdas_origem": a.pgdas_origem, "pgdas_em": a.pgdas_em,
-            "erro_etapa": a.erro_etapa, "erro_msg": a.erro_msg,
+            "erro_etapa": a.erro_etapa, "erro_msg": a.erro_msg, "erro_em": a.erro_em,
             "atualizado_em": a.atualizado_em}
 
 
@@ -185,6 +185,22 @@ def _exige_aberta(a: Apuracao | None):
         raise HTTPException(400, "A apuração está fechada. Reabra para recalcular.")
 
 
+# v0.15.0: o erro fica registrado na etapa em que aconteceu (Etapas da competência)
+ETAPAS = ["apurar", "fechar", "serpro", "transmitir", "das"]
+
+
+def registrar_erro(a: Apuracao | None, etapa: str, msg: str):
+    if a is not None:
+        a.erro_etapa, a.erro_msg, a.erro_em = etapa, str(msg)[:4000], datetime.now(timezone.utc)
+
+
+def limpar_erro(a: Apuracao | None, etapa: str):
+    """A etapa deu certo: some o erro dela e o das etapas anteriores (o de uma etapa seguinte fica)."""
+    if a is not None and a.erro_etapa and (a.erro_etapa not in ETAPAS
+                                           or ETAPAS.index(a.erro_etapa) <= ETAPAS.index(etapa)):
+        a.erro_etapa = a.erro_msg = a.erro_em = None
+
+
 @router.post("/{comp}/fechar")
 def fechar(eid: int, comp: str, db: Session = Depends(get_db)):
     """Congela valores e notas da competência (salva a prévia se ainda não houver)."""
@@ -194,6 +210,7 @@ def fechar(eid: int, comp: str, db: Session = Depends(get_db)):
         salvar(eid, comp, db)
         a = _salva(db, eid, mes)
     a.fechada, a.fechada_em = True, datetime.now(timezone.utc)
+    limpar_erro(a, "fechar")
     db.commit()
     return _publica(a)
 
@@ -245,8 +262,17 @@ def salvar(eid: int, comp: str, db: Session = Depends(get_db)):
     if not e:
         raise HTTPException(404, "Empresa não encontrada")
     mes = _mes(comp)
-    res, _, _ = dados_apuracao(db, e, mes)
     a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == mes))
+    try:
+        res, _, _ = dados_apuracao(db, e, mes)
+    except HTTPException as ex:
+        registrar_erro(a, "apurar", ex.detail)
+        db.commit()
+        raise
+    except Exception as ex:  # noqa: BLE001
+        registrar_erro(a, "apurar", f"Erro ao calcular a apuração: {ex}")
+        db.commit()
+        raise HTTPException(400, f"Erro ao calcular a apuração: {ex}")
     if a and a.situacao == "transmitida":
         raise HTTPException(400, "Esta competência já foi transmitida. Para alterar, faça uma retificação.")
     _exige_aberta(a)
@@ -256,7 +282,7 @@ def salvar(eid: int, comp: str, db: Session = Depends(get_db)):
     a.receita_mes, a.rbt12, a.valor_das = res.receita_mes, res.rbt12, res.valor_das
     a.detalhes_json = json.dumps(res.como_dict(), ensure_ascii=False)
     a.situacao = "rascunho"
-    a.erro_etapa = a.erro_msg = None
+    limpar_erro(a, "apurar")
     db.commit()
     return _publica(a)
 
@@ -298,11 +324,15 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
                                  "competência já tem declaração (erro \"O correto é 2-Retificadora\").")
     if a.situacao == "transmitida" and pedido.transmitir:
         raise HTTPException(400, "Esta competência já foi transmitida")
+    etapa = "transmitir" if pedido.transmitir else "serpro"
     if pedido.transmitir and not a.ciencia_quebra:
         from .analise import quebras_da_competencia
         if quebras_da_competencia(db, e, a.competencia):
-            raise HTTPException(400, "Há quebra de sequência nas notas desta competência. "
-                                     "Importe as notas que faltam ou dê ciência no Painel de auditoria antes de transmitir.")
+            msg = ("Há quebra de sequência nas notas desta competência. "
+                   "Importe as notas que faltam ou dê ciência no Painel de auditoria antes de transmitir.")
+            registrar_erro(a, etapa, msg)
+            db.commit()
+            raise HTTPException(400, msg)
     det = json.loads(a.detalhes_json)
     meses = meses_rbt12(db, e, a.competencia)
     anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
@@ -310,8 +340,7 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     if exige_folha(e, det):
         faltam = [m.strftime("%m/%Y") for m, v in f13.items() if v is None]
         if faltam:
-            a.erro_etapa = "transmitir" if pedido.transmitir else "serpro"
-            a.erro_msg = "Falta informar a folha de salários de: " + ", ".join(faltam)
+            registrar_erro(a, etapa, "Falta informar a folha de salários de: " + ", ".join(faltam))
             db.commit()
             raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
                                 + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
@@ -330,10 +359,10 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
             # A competência já foi declarada (no portal ou em outro sistema): libera a retificadora
             a.exige_retificadora = True
             msg += " → Esta competência já tem declaração no PGDAS-D. Use Ações > Transmitir retificadora."
-        a.erro_etapa, a.erro_msg = ("transmitir" if pedido.transmitir else "serpro"), msg
+        registrar_erro(a, etapa, msg)
         db.commit()
         raise HTTPException(502, msg)
-    a.erro_etapa = a.erro_msg = None
+    limpar_erro(a, etapa)
     if pedido.transmitir:
         a.exige_retificadora = False
     a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
@@ -411,15 +440,20 @@ def _emitir_das(db: Session, e: Empresa, mes: date, confirmar_pendente: bool) ->
         doc, reaproveitado = rp.emitir_das(db, lambda: cliente_integra(db), e.cnpj, e.id, mes,
                                            confirmar_pendente=confirmar_pendente)
     except rp.ErroDas as ex:
+        if not ex.em_andamento:
+            registrar_erro(_salva(db, e.id, mes), "das", str(ex))
+            db.commit()
         if ex.pendente:
             raise HTTPException(409, str(ex))
         raise HTTPException(429 if ex.em_andamento else 502, str(ex))
     except ErroIntegra as ex:
-        a = _salva(db, e.id, mes)
-        if a:
-            a.erro_etapa, a.erro_msg = "das", str(ex)
-            db.commit()
+        registrar_erro(_salva(db, e.id, mes), "das", str(ex))
+        db.commit()
         raise HTTPException(502, str(ex))
+    a = _salva(db, e.id, mes)
+    if a and a.erro_etapa:
+        limpar_erro(a, "das")
+        db.commit()
     r = rp.radar(db, e.id, mes, criar=False)
     return {"pdf_base64": base64.b64encode(doc.conteudo).decode(), "reaproveitado": reaproveitado,
             "numero_das": r.numero_das if r else None, "gerado_em": doc.obtido_em}

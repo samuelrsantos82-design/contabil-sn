@@ -12,6 +12,7 @@ export default function Configuracoes() {
       <Cabecalho titulo="Configurações" />
       <div className="grid gap-6 lg:grid-cols-2">
         {usuario?.admin && <IntegraContador />}
+        {usuario?.admin && <ConfigEsocial />}
         {usuario?.admin && <Analista />}
         {usuario?.login !== false && <TrocarSenha />}
         <Atualizacao />
@@ -79,6 +80,73 @@ function IntegraContador() {
             title="Testa só o login no SERPRO, sem custo de consulta. Salve antes de testar.">Testar credenciais</Botao>
           <Botao type="submit">Salvar</Botao>
         </div>
+      </form>
+    </Cartao>
+  );
+}
+
+type CfgEsocial = {
+  ambiente: number; ambiente_nome: string; certificado_id: number | null; certificado: string | null;
+  transmissor: string | null; transmissor_nome: string | null; certificado_validade: string | null; usar_cert_empresa: boolean;
+};
+
+/** v0.15.0: envio dos eventos ao e-Social pelo webservice. */
+function ConfigEsocial() {
+  const avisar = useAviso();
+  const [certs, setCerts] = useState<Certificado[]>([]);
+  const [cfg, setCfg] = useState<CfgEsocial | null>(null);
+
+  useEffect(() => {
+    api.get<Certificado[]>("/api/certificados").then(setCerts);
+    api.get<CfgEsocial>("/api/trabalhista/esocial-config").then(setCfg);
+  }, []);
+
+  const salvar = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cfg) return;
+    try {
+      setCfg(await api.put<CfgEsocial>("/api/trabalhista/esocial-config", cfg));
+      avisar("ok", "Configuração do e-Social salva");
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
+  };
+  if (!cfg) return null;
+  const cert = certs.find((c) => c.id === cfg.certificado_id);
+  const vencido = cert ? new Date(cert.validade) < new Date() : false;
+
+  return (
+    <Cartao titulo="e-Social (envio por webservice)" acoes={cfg.ambiente === 1 ? <Selo cor="verde">Produção</Selo> : <Selo cor="amarelo">Produção restrita</Selo>}>
+      <form onSubmit={salvar} className="space-y-4">
+        <Campo rotulo="Ambiente" dica="Produção restrita é o ambiente de testes do e-Social: os eventos não valem. Vai no tpAmb de cada evento.">
+          <select className="input" value={cfg.ambiente} onChange={(e) => setCfg({ ...cfg, ambiente: Number(e.target.value) })}>
+            <option value={1}>1 - Produção (envio oficial)</option>
+            <option value={2}>2 - Produção restrita (testes)</option>
+          </select>
+        </Campo>
+        <Campo rotulo="Certificado do transmissor (escritório)" dica="e-CNPJ A1 do escritório, com procuração eletrônica de cada cliente para o e-Social. Sem escolha, usa o do Integra Contador.">
+          <select className="input" value={cfg.certificado_id ?? ""} onChange={(e) => setCfg({ ...cfg, certificado_id: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">— o mesmo do Integra Contador —</option>
+            {certs.map((c) => <option key={c.id} value={c.id}>{c.descricao} ({fmtCnpj(c.documento)})</option>)}
+          </select>
+        </Campo>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={cfg.usar_cert_empresa} onChange={(e) => setCfg({ ...cfg, usar_cert_empresa: e.target.checked })} />
+          <span>Usar o certificado da própria empresa quando ela tiver<span className="block text-xs text-slate-500">Assim a empresa transmite em nome próprio e não precisa de procuração.</span></span>
+        </label>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+          <p><b>Transmissor (ideTransmissor):</b> {cfg.transmissor ? <>{fmtCnpj(cfg.transmissor)} - {cfg.transmissor_nome}</> : <span className="text-rose-600">nenhum certificado escolhido</span>}{vencido && <span className="ml-1 text-rose-600">(vencido)</span>}</p>
+          <p className="mt-1.5 font-semibold text-slate-700">O que precisa para enviar:</p>
+          <ul className="ml-4 list-disc space-y-0.5">
+            <li>Certificado digital A1 (e-CNPJ) válido: conecta (mTLS), assina cada evento e identifica o transmissor.</li>
+            <li>Procuração eletrônica de cada cliente para o escritório com acesso ao e-Social (e-CAC), se transmitir com o certificado do escritório.</li>
+            <li>Empresa › aba e-Social: início da validade, classificação tributária, CNAE preponderante, RAT e FAP (S-1000 e S-1005).</li>
+            <li>Trabalhista › Rubricas e Lotação Tributária (S-1010 e S-1020).</li>
+            <li>Sócios com pró-labore: CPF, nascimento, sexo, raça/cor, endereço, categoria e data de início (S-2300).</li>
+            <li>Pró-labore do mês gerado em Cadastro Pró-labore (S-1200, S-1210 e S-1299).</li>
+          </ul>
+        </div>
+        <div className="flex justify-end"><Botao type="submit">Salvar</Botao></div>
       </form>
     </Cartao>
   );

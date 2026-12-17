@@ -393,21 +393,16 @@ def auditoria(db: Session, e: Empresa, comp: date, res, folha12: D, a: Apuracao 
     else:
         itens.append(_item("faturamento", "Faturamento", "ok", f"RBT12 de {_brl(rbt12)} dentro dos limites."))
 
-    # 3. CNAE
-    piores = []
-    for c in e.cnaes:
-        cl = db.get(Cnae, c.codigo)
-        if cl and cl.situacao == "vedado":
-            piores.append(("erro", f"{c.codigo} é impeditivo ao Simples."))
-        elif cl and cl.situacao == "ambiguo":
-            piores.append(("atencao", f"{c.codigo} é ambíguo (permitido e vedado)."))
-    if not e.cnaes:
-        itens.append(_item("cnae", "CNAE", "atencao", "Empresa sem CNAE cadastrado.", "/empresas"))
-    elif piores:
-        st = "erro" if any(p[0] == "erro" for p in piores) else "atencao"
-        itens.append(_item("cnae", "CNAE", st, " ".join(p[1] for p in piores), "/cnae"))
+    # 3. Anexo V (v0.15.0, no lugar da auditoria de CNAE): apuração com receita no Anexo V
+    # fica em vermelho para o contador validar (Fator R abaixo de 28% ou atividade do Anexo V)
+    anexo_v = [p for p in getattr(res, "parcelas", []) if p.anexo == "V"]
+    if anexo_v:
+        receita_v = sum((p.receita for p in anexo_v), D(0))
+        itens.append(_item("anexo_v", "Anexo V", "erro",
+                           f"Apuração no Anexo V ({_brl(receita_v)} de receita). Valide antes de transmitir: "
+                           "confira o Fator R e a atividade.", "/fator-r"))
     else:
-        itens.append(_item("cnae", "CNAE", "ok", f"{len(e.cnaes)} CNAE(s) permitidos no Simples."))
+        itens.append(_item("anexo_v", "Anexo V", "ok", "Apuração fora do Anexo V: validado."))
 
     # 4. Inconsistências de notas
     do_mes = list(db.scalars(select(NotaFiscal).where(
