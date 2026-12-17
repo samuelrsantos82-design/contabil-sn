@@ -1,13 +1,23 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Briefcase, Building2, CheckCircle2, ChevronDown, IdCard, Landmark, Mail, MapPin, NotebookPen, Phone, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Briefcase, HandCoins, Building2, CheckCircle2, ChevronDown, IdCard, Landmark, Mail, MapPin, NotebookPen, Phone, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
 import { api, brl, CnaeEmpresa, Contador, Empresa, fmtCnpj, Socio } from "../api";
 import { Botao, Campo, Selo, useAviso } from "./ui";
 import { SeloCnae } from "../pages/Empresas";
 
 type DadosPessoais = { cep: string; logradouro: string; numero: string; complemento: string; bairro: string; municipio: string; uf: string; pais: string;
-  data_nascimento: string; estado_civil: string; raca_cor: string; grau_instrucao: string };
-type SocioForm = DadosPessoais & { chave: string; cpf: string; nome: string; qualificacao: string; responsavel_legal: boolean; cotas: number; cpf_parcial?: string | null };
-const CAMPOS_PESSOAIS: (keyof DadosPessoais)[] = ["cep", "logradouro", "numero", "complemento", "bairro", "municipio", "uf", "pais", "data_nascimento", "estado_civil", "raca_cor", "grau_instrucao"];
+  data_nascimento: string; estado_civil: string; raca_cor: string; grau_instrucao: string;
+  // v0.13.0: e-Social (S-2300)
+  sexo: string; nome_social: string; pais_nascimento: string; pais_nacionalidade: string; cod_municipio: string; telefone: string; email: string;
+  deficiencias: string; esocial_categoria: string; esocial_matricula: string; esocial_inicio: string; cbo: string; cargo: string };
+type SocioForm = DadosPessoais & { id?: number; chave: string; cpf: string; nome: string; qualificacao: string; responsavel_legal: boolean; cotas: number; cpf_parcial?: string | null;
+  tem_pro_labore: boolean; valor_pro_labore: number; dependentes_irrf: number };
+const CAMPOS_PESSOAIS: (keyof DadosPessoais)[] = ["cep", "logradouro", "numero", "complemento", "bairro", "municipio", "uf", "pais", "data_nascimento", "estado_civil", "raca_cor", "grau_instrucao",
+  "sexo", "nome_social", "pais_nascimento", "pais_nacionalidade", "cod_municipio", "telefone", "email", "deficiencias", "esocial_categoria", "esocial_matricula", "esocial_inicio", "cbo", "cargo"];
+// Para gerar o S-2300 (e-Social) do sócio com pró-labore
+const OBRIGATORIOS_ESOCIAL: [keyof DadosPessoais, string][] = [["sexo", "Sexo"], ["logradouro", "Logradouro"], ["esocial_inicio", "Início do pró-labore"]];
+const DEFICIENCIAS: [string, string][] = [["fisica", "Física"], ["visual", "Visual"], ["auditiva", "Auditiva"], ["mental", "Mental"], ["intelectual", "Intelectual"], ["reabilitado", "Reabilitado/readaptado"]];
+export const CLASS_TRIB: [string, string][] = [["01", "01 - Simples Nacional com tributação previdenciária substituída"], ["02", "02 - Simples Nacional com tributação previdenciária não substituída"],
+  ["03", "03 - Simples Nacional com tributação previdenciária substituída e não substituída"], ["04", "04 - MEI"], ["99", "99 - Pessoas jurídicas em geral"]];
 const OBRIGATORIOS: [keyof DadosPessoais, string][] = [["cep", "CEP"], ["uf", "UF"], ["pais", "País"], ["data_nascimento", "Data de nascimento"],
   ["estado_civil", "Estado civil"], ["raca_cor", "Raça/Cor"], ["grau_instrucao", "Grau de instrução"]];
 const ESTADOS_CIVIS = ["Solteiro(a)", "Casado(a)", "Divorciado(a)", "União Estável"];
@@ -17,6 +27,8 @@ const GRAUS_INSTRUCAO = ["Sem escolaridade", "Ensino Fundamental incompleto", "E
 const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO", "EX"];
 const novaChave = () => Math.random().toString(36).slice(2);
 const pendentes = (s: SocioForm) => OBRIGATORIOS.filter(([c]) => !s[c].trim()).map(([, r]) => r);
+/** O que falta para o e-Social (só para sócio com pró-labore): avisa, mas não impede salvar. */
+const pendentesEsocial = (s: SocioForm) => (s.tem_pro_labore ? OBRIGATORIOS_ESOCIAL.filter(([c]) => !s[c].trim()).map(([, r]) => r) : []);
 type Form = {
   codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
   data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; ativa: boolean;
@@ -24,8 +36,10 @@ type Form = {
   logradouro: string; numero: string; complemento: string; bairro: string; cep: string; contador_id: number | null;
   telefone: string; email: string; natureza_juridica: string; competencia_inicio: string;
   capital: number; socios: SocioForm[]; observacao: string;
+  esocial_ini_valid: string; esocial_class_trib: string; esocial_ind_des_folha: number; esocial_ind_opt_reg_eletron: number; esocial_ind_porte: boolean;
+  esocial_ind_coop: number; esocial_ind_constr: number; cnae_preponderante: string; aliq_rat: string; fap: string;
 };
-type Aba = "empresa" | "atividades" | "quadro" | "observacao";
+type Aba = "empresa" | "atividades" | "quadro" | "esocial" | "observacao";
 
 const fmtCep = (c: string) => { const d = c.replace(/\D/g, ""); return d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : c; };
 const mascaraCpf = (v: string) => {
@@ -60,8 +74,9 @@ function InputMoeda({ valor, onValor, className = "", ...p }: { valor: number; o
 
 function socioDe(s: Socio): SocioForm {
   const p = Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, String((s as any)[c] ?? "")])) as DadosPessoais;
-  return { ...p, cep: fmtCep(p.cep), chave: novaChave(), cpf: s.cpf ? mascaraCpf(s.cpf) : "", nome: s.nome, qualificacao: s.qualificacao ?? "", responsavel_legal: s.responsavel_legal,
-    cotas: Number(s.valor_cotas || 0), cpf_parcial: s.cpf_parcial };
+  return { ...p, cep: fmtCep(p.cep), id: s.id, chave: novaChave(), cpf: s.cpf ? mascaraCpf(s.cpf) : "", nome: s.nome, qualificacao: s.qualificacao ?? "", responsavel_legal: s.responsavel_legal,
+    cotas: Number(s.valor_cotas || 0), cpf_parcial: s.cpf_parcial, tem_pro_labore: !!s.tem_pro_labore, valor_pro_labore: Number(s.valor_pro_labore || 0),
+    dependentes_irrf: Number(s.dependentes_irrf || 0) };
 }
 
 function formDe(e?: Empresa): Form {
@@ -73,6 +88,10 @@ function formDe(e?: Empresa): Form {
     cep: fmtCep(e?.cep ?? ""), contador_id: e?.contador_id ?? null,
     telefone: e?.telefone ?? "", email: e?.email ?? "", natureza_juridica: e?.natureza_juridica ?? "", competencia_inicio: e?.competencia_inicio ?? "",
     capital: Number(e?.capital_social || 0), socios: (e?.socios ?? []).map(socioDe), observacao: e?.observacao ?? "",
+    esocial_ini_valid: e?.esocial_ini_valid ?? "", esocial_class_trib: e?.esocial_class_trib ?? "", esocial_ind_des_folha: e?.esocial_ind_des_folha ?? 0,
+    esocial_ind_opt_reg_eletron: e?.esocial_ind_opt_reg_eletron ?? 0, esocial_ind_porte: e?.esocial_ind_porte ?? true, esocial_ind_coop: e?.esocial_ind_coop ?? 0,
+    esocial_ind_constr: e?.esocial_ind_constr ?? 0, cnae_preponderante: e?.cnae_preponderante ?? "", aliq_rat: e?.aliq_rat ? String(e.aliq_rat) : "",
+    fap: e?.fap ? Number(e.fap).toFixed(4).replace(".", ",") : "",
   };
 }
 
@@ -88,6 +107,10 @@ function errosQuadro(f: Form) {
   for (const s of f.socios) {
     const faltam = pendentes(s);
     if (faltam.length) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: preencha ${faltam.join(", ")}.`);
+  }
+  for (const s of f.socios.filter((x) => x.tem_pro_labore)) {
+    if (!s.cpf.trim()) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: informe o CPF (obrigatório para quem tem pró-labore).`);
+    if (!s.valor_pro_labore) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: informe o valor do pró-labore.`);
   }
   const resp = f.socios.filter((s) => s.responsavel_legal).length;
   if (resp > 1) erros.push("Só pode haver um responsável legal. Marque apenas um sócio como \"Sim\".");
@@ -155,8 +178,13 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
         telefone: nulo(form.telefone), email: nulo(form.email), natureza_juridica: nulo(form.natureza_juridica),
         competencia_inicio: form.competencia_inicio || null, capital_social: form.capital ? form.capital.toFixed(2) : null,
         observacao: nulo(form.observacao),
-        socios: form.socios.map((s) => ({ cpf: s.cpf.replace(/\D/g, "") || null, nome: s.nome, qualificacao: nulo(s.qualificacao),
-          responsavel_legal: s.responsavel_legal, valor_cotas: s.cotas.toFixed(2),
+        esocial_ini_valid: form.esocial_ini_valid || null, esocial_class_trib: form.esocial_class_trib || null, esocial_ind_des_folha: form.esocial_ind_des_folha,
+        esocial_ind_opt_reg_eletron: form.esocial_ind_opt_reg_eletron, esocial_ind_porte: form.esocial_ind_porte, esocial_ind_coop: form.esocial_ind_coop,
+        esocial_ind_constr: form.esocial_ind_constr, cnae_preponderante: form.cnae_preponderante.replace(/\D/g, "") || null,
+        aliq_rat: form.aliq_rat ? Number(form.aliq_rat) : null, fap: form.fap ? form.fap.replace(",", ".") : null,
+        socios: form.socios.map((s) => ({ id: s.id, cpf: s.cpf.replace(/\D/g, "") || null, nome: s.nome, qualificacao: nulo(s.qualificacao),
+          responsavel_legal: s.responsavel_legal, valor_cotas: s.cotas.toFixed(2), tem_pro_labore: s.tem_pro_labore,
+          valor_pro_labore: s.tem_pro_labore ? s.valor_pro_labore.toFixed(2) : null, dependentes_irrf: s.dependentes_irrf,
           ...Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, c === "cep" ? s.cep.replace(/\D/g, "") || null : s[c].trim() || null])) })),
       };
       const r = empresa ? await api.put<Empresa>(`/api/empresas/${empresa.id}`, corpo) : await api.post<Empresa>("/api/empresas", corpo);
@@ -164,7 +192,8 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
       onSalvo(r);
     } catch (e) {
       const msg = (e as Error).message;
-      if (/sócio|cota|capital|CPF|responsável/i.test(msg)) setAba("quadro");
+      if (/sócio|cota|capital|CPF|responsável|pró-labore/i.test(msg)) setAba("quadro");
+      else if (/RAT|FAP|CNAE preponderante|Classificação tributária|Início da validade/i.test(msg)) setAba("esocial");
       avisar("erro", msg);
     } finally {
       setSalvando(false);
@@ -175,6 +204,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
     { id: "empresa", rotulo: "Empresa", icone: <Building2 />, erro: tentouSalvar && erroEmpresa },
     { id: "atividades", rotulo: "Atividades", icone: <Briefcase />, contador: cnaes.length },
     { id: "quadro", rotulo: "Quadro Societário", icone: <Users />, contador: form.socios.length, erro: erros.length > 0 },
+    { id: "esocial", rotulo: "e-Social", icone: <BadgeCheck />, erro: false },
     { id: "observacao", rotulo: "Observação", icone: <NotebookPen />, erro: false },
   ];
   const iniciais = (form.nome_fantasia || form.razao_social || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
@@ -226,6 +256,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
           {aba === "empresa" && <AbaEmpresa form={form} set={set} consultar={consultar} consultando={consultando} contadores={contadores} novo={!empresa} tentou={tentouSalvar} />}
           {aba === "atividades" && <AbaAtividades form={form} set={set} cnaes={cnaes} />}
           {aba === "quadro" && <AbaQuadro form={form} set={set} setSocio={setSocio} erros={erros} />}
+          {aba === "esocial" && <AbaEsocial form={form} set={set} cnaes={cnaes} />}
           {aba === "observacao" && (
             <div>
               <Secao titulo="Observação" dica="Anotações internas do escritório sobre este cliente." />
@@ -394,7 +425,8 @@ function AbaQuadro({ form, set, setSocio, erros }: PropsAba & { setSocio: (i: nu
   const resp = form.socios.filter((s) => s.responsavel_legal).length;
   const fecha = form.socios.length > 0 && centavos(soma) === centavos(form.capital);
   const incluir = () => set({ socios: [...form.socios, { ...(Object.fromEntries(CAMPOS_PESSOAIS.map((c) => [c, ""])) as DadosPessoais), pais: "Brasil",
-    chave: novaChave(), cpf: "", nome: "", qualificacao: "", responsavel_legal: form.socios.length === 0, cotas: form.socios.length === 0 ? form.capital : 0 }] });
+    chave: novaChave(), cpf: "", nome: "", qualificacao: "", responsavel_legal: form.socios.length === 0, cotas: form.socios.length === 0 ? form.capital : 0,
+    tem_pro_labore: false, valor_pro_labore: 0, dependentes_irrf: 0 }] });
 
   return (
     <div className="space-y-5">
@@ -465,6 +497,7 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
 }) {
   const avisar = useAviso();
   const faltam = pendentes(s);
+  const faltamEsocial = pendentesEsocial(s);
   const [aberto, setAberto] = useState(faltam.length > 0);
   const [buscando, setBuscando] = useState(false);
   const cpfRuim = !!s.cpf && !cpfValido(s.cpf);
@@ -492,7 +525,9 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Sócio {i + 1}</span>
         {s.qualificacao && <span className="text-xs text-slate-400">· {s.qualificacao}</span>}
         {s.responsavel_legal && !respDuplicado && <Selo cor="azul">responsável legal</Selo>}
+        {s.tem_pro_labore && <Selo cor="verde">pró-labore {s.valor_pro_labore ? brl(s.valor_pro_labore) : ""}</Selo>}
         <span className="ml-auto" />
+        {faltamEsocial.length > 0 && <span title={`Para o e-Social falta: ${faltamEsocial.join(", ")}`}><Selo cor="amarelo">e-Social: {faltamEsocial.length} pendência(s)</Selo></span>}
         {faltam.length > 0 ? <Selo cor="amarelo">{faltam.length} campo(s) obrigatório(s)</Selo> : <Selo cor="verde">completo</Selo>}
         <button type="button" onClick={() => setAberto((a) => !a)} title={aberto ? "Recolher" : "Ver dados pessoais e endereço"}
           className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-marca-700"><ChevronDown className={`h-4 w-4 transition ${aberto ? "rotate-180" : ""}`} /></button>
@@ -500,25 +535,22 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
       </div>
 
       <div className="grid grid-cols-12 items-end gap-3 px-4 pt-3 pb-4">
-        <div className="col-span-4"><Campo rotulo="Nome *">
+        <div className="col-span-3"><Campo rotulo="Nome *">
           <input className={`input ${!s.nome.trim() ? "border-rose-300!" : ""}`} value={s.nome} placeholder="Nome do sócio" onChange={(e) => onMudar({ nome: e.target.value })} />
         </Campo></div>
-        <div className="col-span-3"><Campo rotulo="CPF">
-          <input className={`input font-mono text-xs ${cpfRuim ? "border-rose-300! ring-4 ring-rose-50" : ""}`} value={s.cpf}
+        <div className="col-span-2"><Campo rotulo={s.tem_pro_labore ? "CPF *" : "CPF"}>
+          <input className={`input font-mono text-[11px] tracking-tight ${cpfRuim ? "border-rose-300! ring-4 ring-rose-50" : ""}`} style={{ paddingLeft: "0.5rem", paddingRight: "0.5rem" }} value={s.cpf}
             placeholder={s.cpf_parcial ? s.cpf_parcial.replace(/(.{3})(.{3})(.{3})(.{2})/, "$1.$2.$3-$4") : "000.000.000-00"}
             title={s.cpf_parcial ? "A Receita divulga o CPF só parcialmente. Complete com o CPF do sócio." : undefined}
             onChange={(e) => onMudar({ cpf: mascaraCpf(e.target.value) })} />
         </Campo></div>
         <div className="col-span-2">
           <span className="label">Responsável legal</span>
-          <div className={`flex rounded-lg p-0.5 ring-1 ${respDuplicado ? "bg-rose-50 ring-rose-200" : "bg-slate-100 ring-slate-200"}`}>
-            {[true, false].map((v) => (
-              <button key={String(v)} type="button" onClick={() => onMudar({ responsavel_legal: v })}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium transition ${s.responsavel_legal === v
-                  ? v ? (respDuplicado ? "bg-rose-500 text-white shadow-sm" : "bg-marca-600 text-white shadow-sm") : "bg-white text-slate-700 shadow-sm"
-                  : "text-slate-500 hover:text-slate-700"}`}>{v ? "Sim" : "Não"}</button>
-            ))}
-          </div>
+          <SimNao valor={s.responsavel_legal} onValor={(v) => onMudar({ responsavel_legal: v })} erro={respDuplicado} />
+        </div>
+        <div className="col-span-2">
+          <span className="label">Tem pró-labore?</span>
+          <SimNao valor={s.tem_pro_labore} onValor={(v) => { onMudar({ tem_pro_labore: v, esocial_categoria: v && !s.esocial_categoria ? "723" : s.esocial_categoria }); if (v) setAberto(true); }} />
         </div>
         <div className="col-span-2"><span className="label">Valor cotas</span><InputMoeda valor={s.cotas} onValor={(v) => onMudar({ cotas: v })} placeholder="0,00" /></div>
         <div className="col-span-1 text-right">
@@ -526,6 +558,25 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
           <p className="py-2 text-sm font-semibold tabular-nums text-slate-700">{pct(participacao)}</p>
         </div>
       </div>
+
+      {s.tem_pro_labore && (
+        <div className="grid grid-cols-12 items-end gap-3 border-t border-emerald-100 bg-emerald-50/40 px-4 pt-3 pb-4">
+          <p className="col-span-12 -mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700"><HandCoins className="h-3.5 w-3.5" />Pró-labore (e-Social: trabalhador sem vínculo, S-2300)</p>
+          <div className="col-span-3"><span className="label">Valor do pró-labore *</span>
+            <InputMoeda valor={s.valor_pro_labore} onValor={(v) => onMudar({ valor_pro_labore: v })} placeholder="0,00" /></div>
+          <div className="col-span-3"><Campo rotulo="Início do pró-labore *"><input type="date" className={"input" + req(s.esocial_inicio)} value={s.esocial_inicio}
+            title="Data de início no e-Social (dtInicio do S-2300)" onChange={(e) => onMudar({ esocial_inicio: e.target.value })} /></Campo></div>
+          <div className="col-span-4"><Campo rotulo="Categoria e-Social">
+            <select className="input" value={s.esocial_categoria || "723"} onChange={(e) => onMudar({ esocial_categoria: e.target.value })}>
+              <option value="723">723 - Empresário, sócio</option><option value="721">721 - Diretor não empregado, com FGTS</option><option value="722">722 - Diretor não empregado, sem FGTS</option>
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Dependentes IR"><input type="number" min={0} max={99} className="input" value={s.dependentes_irrf}
+            onChange={(e) => onMudar({ dependentes_irrf: Math.max(0, Number(e.target.value) || 0) })} /></Campo></div>
+          <div className="col-span-3"><Campo rotulo="Matrícula"><input className="input" maxLength={30} placeholder="Opcional" value={s.esocial_matricula} onChange={(e) => onMudar({ esocial_matricula: e.target.value })} /></Campo></div>
+          <div className="col-span-2"><Campo rotulo="CBO"><input className="input" inputMode="numeric" maxLength={6} placeholder="Ex.: 121010" value={s.cbo} onChange={(e) => onMudar({ cbo: e.target.value.replace(/\D/g, "") })} /></Campo></div>
+          <div className="col-span-7"><Campo rotulo="Cargo"><input className="input" maxLength={100} value={s.cargo} placeholder="Ex.: Sócio administrador" onChange={(e) => onMudar({ cargo: e.target.value })} /></Campo></div>
+        </div>
+      )}
 
       {aberto && (
         <div className="surgir border-t border-dashed border-slate-200 bg-gradient-to-b from-slate-50/60 to-white px-4 pt-3 pb-4">
@@ -569,9 +620,112 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
               </select>
             </Campo></div>
           </div>
+          <p className="mt-4 mb-2 flex items-center gap-1.5 text-xs font-semibold text-marca-700"><BadgeCheck className="h-3.5 w-3.5" />e-Social
+            <span className="font-normal text-slate-400">{s.tem_pro_labore ? "(usados no S-2300)" : "(preencha se o sócio tiver pró-labore)"}</span></p>
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-2"><Campo rotulo={s.tem_pro_labore ? "Sexo *" : "Sexo"}>
+              <select className={"input" + (s.tem_pro_labore ? req(s.sexo) : "")} value={s.sexo} onChange={(e) => onMudar({ sexo: e.target.value })}>
+                <option value="">—</option><option value="M">Masculino</option><option value="F">Feminino</option>
+              </select></Campo></div>
+            <div className="col-span-4"><Campo rotulo="Nome social" dica="Opcional"><input className="input" maxLength={70} value={s.nome_social} onChange={(e) => onMudar({ nome_social: e.target.value })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="País de nascimento" dica="Tabela 06 · Brasil = 105"><input className="input" inputMode="numeric" maxLength={3} placeholder="105" value={s.pais_nascimento}
+              onChange={(e) => onMudar({ pais_nascimento: e.target.value.replace(/\D/g, "") })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Nacionalidade" dica="Tabela 06 · Brasil = 105"><input className="input" inputMode="numeric" maxLength={3} placeholder="105" value={s.pais_nacionalidade}
+              onChange={(e) => onMudar({ pais_nacionalidade: e.target.value.replace(/\D/g, "") })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Município (IBGE)" dica="Vazio: pelo nome e UF"><input className="input" inputMode="numeric" maxLength={7} value={s.cod_municipio}
+              onChange={(e) => onMudar({ cod_municipio: e.target.value.replace(/\D/g, "") })} /></Campo></div>
+            <div className="col-span-3"><Campo rotulo="Telefone"><input className="input" value={s.telefone} placeholder="11999998888" onChange={(e) => onMudar({ telefone: e.target.value.replace(/\D/g, "").slice(0, 13) })} /></Campo></div>
+            <div className="col-span-6"><Campo rotulo="E-mail"><input className="input" type="email" maxLength={60} value={s.email} onChange={(e) => onMudar({ email: e.target.value })} /></Campo></div>
+            <div className="col-span-12">
+              <span className="label">Pessoa com deficiência</span>
+              <div className="flex flex-wrap gap-2">
+                {DEFICIENCIAS.map(([v, r]) => {
+                  const lista = s.deficiencias.split(",").filter(Boolean);
+                  const marcado = lista.includes(v);
+                  return (
+                    <button key={v} type="button" onClick={() => onMudar({ deficiencias: (marcado ? lista.filter((x) => x !== v) : [...lista, v]).join(",") })}
+                      className={`rounded-full px-3 py-1 text-xs font-medium ring-1 transition ${marcado ? "bg-marca-600 text-white ring-marca-600" : "bg-white text-slate-500 ring-slate-200 hover:text-marca-700"}`}>{r}</button>
+                  );
+                })}
+                {!s.deficiencias && <span className="self-center text-xs text-slate-400">Nenhuma</span>}
+              </div>
+            </div>
+          </div>
           <p className="mt-2 text-[11px] text-slate-400">* obrigatório</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Botão de seleção Sim / Não. */
+function SimNao({ valor, onValor, erro }: { valor: boolean; onValor: (v: boolean) => void; erro?: boolean }) {
+  return (
+    <div className={`flex rounded-lg p-0.5 ring-1 ${erro ? "bg-rose-50 ring-rose-200" : "bg-slate-100 ring-slate-200"}`}>
+      {[true, false].map((v) => (
+        <button key={String(v)} type="button" onClick={() => onValor(v)}
+          className={`flex-1 rounded-md py-1.5 text-xs font-medium transition ${valor === v
+            ? v ? (erro ? "bg-rose-500 text-white shadow-sm" : "bg-marca-600 text-white shadow-sm") : "bg-white text-slate-700 shadow-sm"
+            : "text-slate-500 hover:text-slate-700"}`}>{v ? "Sim" : "Não"}</button>
+      ))}
+    </div>
+  );
+}
+
+/** v0.13.0: dados do empregador para o e-Social (S-1000 e S-1005). */
+function AbaEsocial({ form, set, cnaes }: PropsAba & { cnaes: CnaeEmpresa[] }) {
+  const principal = cnaes.find((c) => c.principal);
+  const comPro = form.socios.filter((s) => s.tem_pro_labore).length;
+  return (
+    <div className="space-y-6">
+      <div className="flex gap-2.5 rounded-xl border border-marca-100 bg-marca-50/60 px-4 py-3 text-xs text-marca-800">
+        <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>Estes dados vão nos eventos <b>S-1000</b> (informações do empregador) e <b>S-1005</b> (estabelecimento). Os sócios com pró-labore
+          ({comPro}) vão no <b>S-2300</b>; rubricas, lotações e a geração dos XML ficam no menu <b>Trabalhista</b>.</p>
+      </div>
+      <div>
+        <Secao titulo="Empregador (S-1000)" />
+        <div className="grid grid-cols-6 gap-4">
+          <div className="col-span-2"><Campo rotulo="Início da validade" dica="Mês/ano em que a empresa entrou no e-Social">
+            <input type="month" className="input" value={form.esocial_ini_valid} onChange={(e) => set({ esocial_ini_valid: e.target.value })} /></Campo></div>
+          <div className="col-span-4"><Campo rotulo="Classificação tributária" dica="Tabela 08 do e-Social">
+            <select className="input" value={form.esocial_class_trib} onChange={(e) => set({ esocial_class_trib: e.target.value })}>
+              <option value="">Selecione…</option>{CLASS_TRIB.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Desoneração da folha">
+            <select className="input" value={form.esocial_ind_des_folha} onChange={(e) => set({ esocial_ind_des_folha: Number(e.target.value) })}>
+              <option value={0}>0 - Não aplicável</option><option value={1}>1 - Empresa enquadrada (Lei 12.546)</option><option value={2}>2 - Município enquadrado</option>
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Registro eletrônico de empregados">
+            <select className="input" value={form.esocial_ind_opt_reg_eletron} onChange={(e) => set({ esocial_ind_opt_reg_eletron: Number(e.target.value) })}>
+              <option value={0}>0 - Não optou</option><option value={1}>1 - Optou</option>
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Microempresa ou EPP">
+            <SimNao valor={form.esocial_ind_porte} onValor={(v) => set({ esocial_ind_porte: v })} /></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Cooperativa">
+            <select className="input" value={form.esocial_ind_coop} onChange={(e) => set({ esocial_ind_coop: Number(e.target.value) })}>
+              <option value={0}>0 - Não é cooperativa</option><option value={1}>1 - De trabalho</option><option value={2}>2 - De produção</option><option value={3}>3 - Outras</option>
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Construtora">
+            <select className="input" value={form.esocial_ind_constr} onChange={(e) => set({ esocial_ind_constr: Number(e.target.value) })}>
+              <option value={0}>0 - Não é construtora</option><option value={1}>1 - Construtora</option>
+            </select></Campo></div>
+        </div>
+      </div>
+      <div>
+        <Secao titulo="Estabelecimento (S-1005)" dica="CNPJ da empresa como estabelecimento único." />
+        <div className="grid grid-cols-6 gap-4">
+          <div className="col-span-2"><Campo rotulo="CNAE preponderante" dica={principal ? `Vazio: usa o principal (${principal.formatado})` : "Vazio: usa o CNAE principal"}>
+            <input className="input font-mono" inputMode="numeric" maxLength={7} value={form.cnae_preponderante} placeholder={principal?.codigo}
+              onChange={(e) => set({ cnae_preponderante: e.target.value.replace(/\D/g, "") })} /></Campo></div>
+          <div className="col-span-2"><Campo rotulo="Alíquota RAT" dica="Vazio: a da legislação para o CNAE">
+            <select className="input" value={form.aliq_rat} onChange={(e) => set({ aliq_rat: e.target.value })}>
+              <option value="">—</option><option value="1">1%</option><option value="2">2%</option><option value="3">3%</option>
+            </select></Campo></div>
+          <div className="col-span-2"><Campo rotulo="FAP" dica="De 0,5000 a 2,0000"><input className="input" value={form.fap} placeholder="1,0000"
+            onChange={(e) => set({ fap: e.target.value.replace(/[^\d,]/g, "") })} /></Campo></div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -83,6 +83,17 @@ class Empresa(Base):
     observacao: Mapped[str | None] = mapped_column(Text)
     contador_id: Mapped[int | None] = mapped_column(ForeignKey("contadores.id", ondelete="SET NULL"))
     data_abertura: Mapped[date | None] = mapped_column(Date)
+    # v0.13.0: dados do empregador no e-Social (S-1000 e S-1005)
+    esocial_ini_valid: Mapped[date | None] = mapped_column(Date)  # início da validade (mês/ano)
+    esocial_class_trib: Mapped[str | None] = mapped_column(String(2))  # Tabela 08
+    esocial_ind_des_folha: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 0 não aplicável, 1 desoneração, 2 CPRB
+    esocial_ind_opt_reg_eletron: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # registro eletrônico de empregados
+    esocial_ind_porte: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")  # ME ou EPP
+    esocial_ind_coop: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    esocial_ind_constr: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cnae_preponderante: Mapped[str | None] = mapped_column(String(7))
+    aliq_rat: Mapped[int | None] = mapped_column(Integer)  # 1, 2 ou 3 (%)
+    fap: Mapped[Decimal | None] = mapped_column(Numeric(6, 4))
     # Anexo padrão para as receitas de serviço (I a V)
     anexo_padrao: Mapped[str] = mapped_column(String(3), default="III")
     # Sujeita ao Fator R (atividades do Anexo V que podem ir ao III)
@@ -157,6 +168,96 @@ class EmpresaSocio(Base):
     estado_civil: Mapped[str | None] = mapped_column(String(20))
     raca_cor: Mapped[str | None] = mapped_column(String(20))
     grau_instrucao: Mapped[str | None] = mapped_column(String(60))
+    # v0.13.0: pró-labore e dados do e-Social (S-2300 - TSVE início)
+    tem_pro_labore: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    valor_pro_labore: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    sexo: Mapped[str | None] = mapped_column(String(1))  # M | F
+    nome_social: Mapped[str | None] = mapped_column(String(70))
+    pais_nascimento: Mapped[str | None] = mapped_column(String(3))  # código Tabela 06 (105 = Brasil)
+    pais_nacionalidade: Mapped[str | None] = mapped_column(String(3))
+    cod_municipio: Mapped[str | None] = mapped_column(String(7))  # IBGE
+    telefone: Mapped[str | None] = mapped_column(String(13))
+    email: Mapped[str | None] = mapped_column(String(60))
+    deficiencias: Mapped[str | None] = mapped_column(String(80))  # fisica,visual,auditiva,mental,intelectual,reabilitado
+    esocial_categoria: Mapped[str | None] = mapped_column(String(3))  # Tabela 01 (723 = sócio)
+    esocial_matricula: Mapped[str | None] = mapped_column(String(30))
+    esocial_inicio: Mapped[date | None] = mapped_column(Date)  # dtInicio do TSVE (início do pró-labore)
+    cbo: Mapped[str | None] = mapped_column(String(6))
+    cargo: Mapped[str | None] = mapped_column(String(100))
+    dependentes_irrf: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class EsocialRubrica(Base):
+    """v0.13.0: Tabela de Rubricas (S-1010) do escritório, enviada a cada empresa."""
+    __tablename__ = "esocial_rubricas"
+    __table_args__ = (UniqueConstraint("tabela", "codigo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(30))  # codRubr
+    tabela: Mapped[str] = mapped_column(String(8), default="CONTSN")  # ideTabRubr
+    descricao: Mapped[str] = mapped_column(String(100))
+    natureza: Mapped[str] = mapped_column(String(4))  # natRubr (Tabela 03)
+    tipo: Mapped[int] = mapped_column(Integer, default=1)  # 1 provento, 2 desconto, 3 informativa, 4 informativa dedutora
+    inc_cp: Mapped[str] = mapped_column(String(2), default="00")
+    inc_irrf: Mapped[str] = mapped_column(String(4), default="9")
+    inc_fgts: Mapped[str] = mapped_column(String(2), default="00")
+    # Papel no cálculo do pró-labore: pro_labore | inss | irrf | None (outras)
+    papel: Mapped[str | None] = mapped_column(String(12))
+    inicio_validade: Mapped[date] = mapped_column(Date)
+    observacao: Mapped[str | None] = mapped_column(String(255))
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class EsocialLotacao(Base):
+    """v0.13.0: Lotação tributária (S-1020) de cada empresa: FPAS e terceiros."""
+    __tablename__ = "esocial_lotacoes"
+    __table_args__ = (UniqueConstraint("empresa_id", "codigo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    codigo: Mapped[str] = mapped_column(String(30))  # codLotacao
+    descricao: Mapped[str | None] = mapped_column(String(100))
+    tipo: Mapped[str] = mapped_column(String(2), default="01")  # tpLotacao (Tabela 10)
+    fpas: Mapped[str] = mapped_column(String(3), default="515")
+    cod_terceiros: Mapped[str] = mapped_column(String(4), default="0115")
+    inicio_validade: Mapped[date] = mapped_column(Date)
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True)
+    empresa: Mapped["Empresa"] = relationship()
+
+
+class ProLabore(Base):
+    """v0.13.0: pró-labore gerado de um sócio numa competência (base do S-1200/S-1210)."""
+    __tablename__ = "pro_labores"
+    __table_args__ = (UniqueConstraint("empresa_id", "cpf", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    socio_id: Mapped[int | None] = mapped_column(ForeignKey("empresa_socios.id", ondelete="SET NULL"), index=True)
+    cpf: Mapped[str] = mapped_column(String(11))
+    nome: Mapped[str] = mapped_column(String(200))
+    competencia: Mapped[date] = mapped_column(Date, index=True)  # dia 1
+    valor: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    inss: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    irrf: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    liquido: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    data_pagamento: Mapped[date | None] = mapped_column(Date)
+    gerado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class EsocialEvento(Base):
+    """v0.13.0: XML de evento do e-Social gerado pelo sistema (ou importado do e-Social)."""
+    __tablename__ = "esocial_eventos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    tipo: Mapped[str] = mapped_column(String(6))  # S-1000, S-1005...
+    referencia: Mapped[str] = mapped_column(String(60))  # chave do cadastro (código, CPF, competência...)
+    descricao: Mapped[str | None] = mapped_column(String(200))
+    competencia: Mapped[date | None] = mapped_column(Date)
+    id_evento: Mapped[str] = mapped_column(String(36))
+    xml: Mapped[str] = mapped_column(Text)
+    assinado: Mapped[bool] = mapped_column(Boolean, default=False)
+    # gerado | importado (veio do e-Social) | enviado | aceito | rejeitado
+    situacao: Mapped[str] = mapped_column(String(12), default="gerado")
+    recibo: Mapped[str | None] = mapped_column(String(40))
+    gerado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
 class Configuracao(Base):
