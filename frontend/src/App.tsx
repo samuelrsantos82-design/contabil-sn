@@ -20,6 +20,7 @@ import Relatorio from "./pages/Relatorio";
 import FatorR from "./pages/FatorR";
 import Contadores from "./pages/Contadores";
 import Tomadores from "./pages/Tomadores";
+import RadarPgdas from "./pages/RadarPgdas";
 import EmBreve from "./pages/EmBreve";
 
 export default function App() {
@@ -49,6 +50,7 @@ export default function App() {
                 <Route path="empresas" element={<Empresas />} />
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
+                <Route path="radar-pgdas" element={<RadarPgdas />} />
                 <Route path="esocial" element={<Esocial />} />
                 <Route path="alertas" element={<Alertas />} />
                 <Route path="relatorio" element={<Relatorio />} />

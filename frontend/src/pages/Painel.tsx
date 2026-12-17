@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, Search, ShieldCheck, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, CalendarClock, CheckCircle2, Hash, Search, ShieldCheck, Wallet, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, brl, compAtual, compararCodigo, fmtComp, ResumoAlertas } from "../api";
 import { useApp } from "../contexto";
@@ -41,7 +41,10 @@ export default function Painel() {
   const navegar = useNavigate();
   const [comp, setComp] = useState(compAtual());
   const [dados, setDados] = useState<Esteira | null>(null);
-  const [busca, setBusca] = useState("");
+  // filtro da tabela Fluxo das atividades (Código e Razão social) e ordenação das colunas
+  const [buscaCodigo, setBuscaCodigo] = useState("");
+  const [buscaRazao, setBuscaRazao] = useState("");
+  const [ordem, setOrdem] = useState<{ campo: "codigo" | "razao"; crescente: boolean }>({ campo: "codigo", crescente: true });
 
   // Ao entrar no Painel o filtro do topo começa em "Todas as empresas"
   useEffect(() => { setEmpresaId(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -51,13 +54,17 @@ export default function Painel() {
 
   // empresas do filtro do topo (uma empresa ou todas) + busca
   const base = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const cod = buscaCodigo.trim().toLowerCase();
+    const termo = buscaRazao.trim().toLowerCase();
     const dig = termo.replace(/\D/g, "");
-    return (dados?.cartoes ?? [])
+    const lista = (dados?.cartoes ?? [])
       .filter((c) => todas || !empresa || c.empresa_id === empresa.id)
-      .filter((c) => !termo || `${c.codigo ?? ""} ${c.razao_social}`.toLowerCase().includes(termo) || (dig.length >= 3 && c.cnpj.includes(dig)))
-      .sort(compararCodigo);
-  }, [dados, busca, todas, empresa]);
+      .filter((c) => !cod || (c.codigo ?? "").toLowerCase().includes(cod))
+      .filter((c) => !termo || c.razao_social.toLowerCase().includes(termo) || (dig.length >= 3 && !/[a-zà-ú]/.test(termo) && c.cnpj.includes(dig)))
+      .sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
+    if (!ordem.crescente) lista.reverse();
+    return lista;
+  }, [dados, buscaCodigo, buscaRazao, ordem, todas, empresa]);
   const filtrados = useMemo(() => base.filter((c) => !filtroStatus || Object.values(c.status).some((s) => s.status === filtroStatus)), [base, filtroStatus]);
   const contagem = useMemo(() => {
     const n: Record<StatusId, number> = { aguardando: 0, execucao: 0, erro: 0, concluido: 0 };
@@ -91,10 +98,6 @@ export default function Painel() {
               {dados ? <>Competência <b className="text-white">{fmtComp(comp)}</b> · {concluidas} de {total} entregas concluídas · DAS vence em {new Date(dados.vencimento + "T12:00").toLocaleDateString("pt-BR")}</> : "Carregando…"}
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              <div className="relative w-64">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-marca-300" />
-                <input className="w-full rounded-xl border border-white/15 bg-white/10 py-2 pl-9 pr-3 text-sm text-white outline-none placeholder:text-marca-300 focus:border-white/40 focus:bg-white/15" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
-              </div>
               <input type="month" className="w-44 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white outline-none [color-scheme:dark] focus:border-white/40" value={comp} onChange={(e) => e.target.value && setComp(e.target.value)} />
             </div>
           </div>
@@ -118,6 +121,24 @@ export default function Painel() {
             <Kpi icone={<AlertTriangle />} tom="rosa" rotulo="Empresas com pendência" valor={String(comAlerta)} rodape="erro, certificado ou CNAE pendente" />
           </div>
 
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+            <span className="text-sm font-semibold text-slate-700">Pesquisar</span>
+            <div className="relative w-40">
+              <Hash className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Código" value={buscaCodigo} onChange={(e) => setBuscaCodigo(e.target.value)} />
+            </div>
+            <div className="relative w-80">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Razão social" value={buscaRazao} onChange={(e) => setBuscaRazao(e.target.value)} />
+            </div>
+            {(buscaCodigo || buscaRazao) && (
+              <button className="flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-marca-700" onClick={() => { setBuscaCodigo(""); setBuscaRazao(""); }}>
+                <X className="h-3.5 w-3.5" />Limpar
+              </button>
+            )}
+            <span className="ml-auto text-xs text-slate-400">{base.length} de {(dados.cartoes ?? []).length} empresa(s)</span>
+          </div>
+
           <div className="grid items-start gap-6 2xl:grid-cols-[1fr_340px]">
           <Cartao className="overflow-hidden">
             <div className="-m-5">
@@ -139,8 +160,12 @@ export default function Painel() {
                 <table className="w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr>
-                      <th className="sticky left-0 top-0 z-20 w-24 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Código</th>
-                      <th className="sticky left-24 top-0 z-20 min-w-72 border-b border-r border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">Razão social</th>
+                      <th className="sticky left-0 top-0 z-20 w-24 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <Ordenar campo="codigo" ordem={ordem} onOrdem={setOrdem}>Código</Ordenar>
+                      </th>
+                      <th className="sticky left-24 top-0 z-20 min-w-72 border-b border-r border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <Ordenar campo="razao" ordem={ordem} onOrdem={setOrdem}>Razão social</Ordenar>
+                      </th>
                       {dados.fluxo.map((f) => (
                         <th key={f.id} className="sticky top-0 z-10 min-w-32 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-500">{f.titulo}</th>
                       ))}
@@ -179,6 +204,21 @@ export default function Painel() {
         </>
       )}
     </>
+  );
+}
+
+type OrdemPainel = { campo: "codigo" | "razao"; crescente: boolean };
+
+/** Cabeçalho que alterna crescente/decrescente (as colunas fixas da tabela têm estilo próprio). */
+function Ordenar({ campo, ordem, onOrdem, children }: { campo: OrdemPainel["campo"]; ordem: OrdemPainel; onOrdem: (o: OrdemPainel) => void; children: ReactNode }) {
+  const ativo = ordem.campo === campo;
+  const I = !ativo ? ArrowUpDown : ordem.crescente ? ArrowUp : ArrowDown;
+  return (
+    <button type="button" onClick={() => onOrdem({ campo, crescente: ativo ? !ordem.crescente : true })}
+      className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-marca-700 ${ativo ? "text-marca-700" : ""}`}
+      title={ativo ? (ordem.crescente ? "Crescente (clique para decrescente)" : "Decrescente (clique para crescente)") : "Ordenar"}>
+      {children}<I className="h-3.5 w-3.5" />
+    </button>
   );
 }
 

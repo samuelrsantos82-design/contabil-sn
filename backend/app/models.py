@@ -255,7 +255,38 @@ class Apuracao(Base):
     pgdas_valor: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     pgdas_origem: Mapped[str | None] = mapped_column(String(12))  # calculo | transmissao | consulta
     pgdas_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v0.10.0: quando a declaração foi transmitida pelo sistema (Log do Radar PGDAS)
+    transmitida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class RadarPgdas(Base):
+    """v0.10.0: situação do PGDAS-D de uma empresa numa competência, segundo a Receita
+    (CONSDECLARACAO13) ou a transmissão feita pelo sistema."""
+    __tablename__ = "radar_pgdas"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)  # sempre dia 1
+    numero_declaracao: Mapped[str | None] = mapped_column(String(40))
+    transmitida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    numero_das: Mapped[str | None] = mapped_column(String(40))
+    das_pago: Mapped[bool | None] = mapped_column(Boolean)
+    consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DocumentoPgdas(Base):
+    """v0.10.0: PDFs do PGDAS-D guardados (recibo, declaração, extrato e DAS), para não
+    consultar o SERPRO de novo a cada download."""
+    __tablename__ = "documentos_pgdas"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia", "tipo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    tipo: Mapped[str] = mapped_column(String(12))  # recibo | declaracao | extrato | das
+    nome_arquivo: Mapped[str | None] = mapped_column(String(200))
+    conteudo: Mapped[bytes] = mapped_column(LargeBinary)
+    obtido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
 class ConfigIntegra(Base):

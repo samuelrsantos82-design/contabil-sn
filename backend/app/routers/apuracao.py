@@ -344,6 +344,9 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         # A receita declarada passa a valer no RBT12 dos meses seguintes
         from .empresas import gravar_historico
         gravar_historico(db, e.id, a.competencia, {"receita": a.receita_mes})
+        # Radar PGDAS: data da transmissão, recibo e declaração
+        from ..services.radar_pgdas import registrar_transmissao
+        a.transmitida_em = registrar_transmissao(db, e.id, a.competencia, resp)
     a.situacao = "transmitida" if pedido.transmitir else "calculada_serpro"
     if pedido.transmitir:
         # Transmitida: valores congelados (a alteração passa a ser por retificação)
@@ -408,6 +411,10 @@ def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
             db.commit()
         raise HTTPException(502, str(ex))
     dados = resp.get("dados")
+    # Radar PGDAS: guarda o PDF e o número do DAS
+    from ..services.radar_pgdas import registrar_das
+    registrar_das(db, eid, _mes(comp), resp)
+    db.commit()
     if a:
         a.das_gerado_em = datetime.now(timezone.utc)
         a.erro_etapa = a.erro_msg = None
