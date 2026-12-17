@@ -15,6 +15,7 @@ Sistema PGDASD (Simples Nacional):
 - GERARDAS12         (Emitir):   gera o DAS de um período
 - CONSDECLARACAO13   (Consultar): declarações e DAS de um ano
 - CONSULTIMADECREC14 (Consultar): última declaração/recibo de um período
+- CONSEXTRATO16      (Consultar): extrato da apuração de um DAS
 """
 import base64
 import json
@@ -158,6 +159,9 @@ class ClienteIntegra:
 
     def ultima_declaracao(self, cnpj: str, pa: int) -> dict:
         return self.chamar(cnpj, "PGDASD", "CONSULTIMADECREC14", {"periodoApuracao": str(pa)})
+
+    def extrato_das(self, cnpj: str, numero_das: str) -> dict:
+        return self.chamar(cnpj, "PGDASD", "CONSEXTRATO16", {"numeroDas": str(numero_das)})
 
 
 # Códigos de atividade do PGDAS-D usados no campo idAtividade. CONFIRA na tabela
