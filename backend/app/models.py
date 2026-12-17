@@ -249,6 +249,12 @@ class Apuracao(Base):
     fechada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # O usuário deu ciência da quebra de sequência de notas desta competência
     ciencia_quebra: Mapped[bool] = mapped_column(Boolean, default=False)
+    # v0.9.0: o PGDAS-D recusou a declaração original (já existe uma): só vale retificadora
+    exige_retificadora: Mapped[bool] = mapped_column(Boolean, default=False)
+    # v0.9.0: valor total do DAS segundo o PGDAS-D (Receita Federal), para a auditoria PGDAS x Sistema
+    pgdas_valor: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    pgdas_origem: Mapped[str | None] = mapped_column(String(12))  # calculo | transmissao | consulta
+    pgdas_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 

@@ -12,7 +12,8 @@ from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, ReceitaHistor
 from ..security import decifra, usuario_atual
 from ..services import simples
 from ..services.certificados import contexto_ssl
-from ..services.integra_contador import ClienteIntegra, ErroIntegra, montar_declaracao
+from ..services.integra_contador import (ClienteIntegra, ErroIntegra, montar_declaracao, pede_retificadora,
+                                        valor_devido)
 
 router = APIRouter(prefix="/api/empresas/{eid}/apuracoes", tags=["apuracao"], dependencies=[Depends(usuario_atual)])
 D = Decimal
@@ -115,6 +116,10 @@ def _publica(a: Apuracao | None):
             "resposta_serpro": json.loads(a.resposta_serpro) if a.resposta_serpro else None,
             "numero_declaracao": a.numero_declaracao, "das_gerado_em": a.das_gerado_em,
             "fechada": bool(a.fechada), "fechada_em": a.fechada_em, "ciencia_quebra": bool(a.ciencia_quebra),
+            "exige_retificadora": bool(a.exige_retificadora),
+            "pgdas_valor": None if a.pgdas_valor is None else str(a.pgdas_valor),
+            "pgdas_origem": a.pgdas_origem, "pgdas_em": a.pgdas_em,
+            "erro_etapa": a.erro_etapa, "erro_msg": a.erro_msg,
             "atualizado_em": a.atualizado_em}
 
 
@@ -272,6 +277,8 @@ def cliente_integra(db: Session) -> ClienteIntegra:
 class PedidoSerpro(BaseModel):
     transmitir: bool = False
     confirmo: bool = False
+    # Transmite como 2-Retificadora. Só vale depois que o PGDAS-D recusou a original.
+    retificadora: bool = False
 
 
 @router.post("/{comp}/serpro")
@@ -279,10 +286,15 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     """Calcula no PGDAS-D (transmitir=false) ou transmite a declaração (transmitir=true)."""
     if pedido.transmitir and not pedido.confirmo:
         raise HTTPException(400, "Confirme a transmissão")
+    if pedido.retificadora and not pedido.transmitir:
+        raise HTTPException(400, "A retificadora é uma transmissão: confirme a transmissão")
     e = db.get(Empresa, eid)
     a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == _mes(comp)))
     if not e or not a:
         raise HTTPException(400, "Salve a apuração antes de enviar ao SERPRO")
+    if pedido.retificadora and not a.exige_retificadora:
+        raise HTTPException(400, "A retificadora só fica disponível quando o PGDAS-D informa que esta "
+                                 "competência já tem declaração (erro \"O correto é 2-Retificadora\").")
     if a.situacao == "transmitida" and pedido.transmitir:
         raise HTTPException(400, "Esta competência já foi transmitida")
     if pedido.transmitir and not a.ciencia_quebra:
@@ -303,7 +315,8 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
             raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
                                 + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
     folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None}
-    decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas)
+    decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas,
+                             tipo=2 if pedido.retificadora else 1)
     pa = int(a.competencia.strftime("%Y%m"))
     try:
         resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)
@@ -312,11 +325,21 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         if "folha de sal" in msg.lower():
             msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
                     "ou em Empresas > RBT12.")
+        if pede_retificadora(msg):
+            # A competência já foi declarada (no portal ou em outro sistema): libera a retificadora
+            a.exige_retificadora = True
+            msg += " → Esta competência já tem declaração no PGDAS-D. Use Ações > Transmitir retificadora."
         a.erro_etapa, a.erro_msg = ("transmitir" if pedido.transmitir else "serpro"), msg
         db.commit()
         raise HTTPException(502, msg)
     a.erro_etapa = a.erro_msg = None
+    if pedido.transmitir:
+        a.exige_retificadora = False
     a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
+    total = valor_devido(resp)
+    if total is not None:
+        a.pgdas_valor, a.pgdas_em = D(f"{total:.2f}"), datetime.now(timezone.utc)
+        a.pgdas_origem = "transmissao" if pedido.transmitir else "calculo"
     if pedido.transmitir:
         # A receita declarada passa a valer no RBT12 dos meses seguintes
         from .empresas import gravar_historico
@@ -328,6 +351,44 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     dados = resp.get("dados") if isinstance(resp.get("dados"), dict) else {}
     if dados.get("idDeclaracao"):
         a.numero_declaracao = str(dados["idDeclaracao"])
+    db.commit()
+    return _publica(a)
+
+
+@router.post("/{comp}/consultar-pgdas")
+def consultar_pgdas(eid: int, comp: str, db: Session = Depends(get_db)):
+    """Busca na Receita (CONSULTIMADECREC14) a última declaração da competência e lê
+    do PDF o valor total do DAS, para a auditoria PGDAS x Sistema."""
+    import base64
+
+    from ..services.pgdas_pdf import texto_pdf, total_devido
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    if not a:
+        salvar(eid, comp, db)
+        a = _salva(db, eid, mes)
+    try:
+        resp = cliente_integra(db).ultima_declaracao(e.cnpj, int(mes.strftime("%Y%m")))
+    except ErroIntegra as ex:
+        raise HTTPException(502, f"Não consegui consultar o PGDAS-D de {mes:%m/%Y}: {ex}")
+    dados = resp.get("dados")
+    if isinstance(dados, list):
+        dados = dados[0] if dados else None
+    dados = dados if isinstance(dados, dict) else {}
+    arq = dados.get("declaracao") or {}
+    pdf_b64 = arq.get("pdf") if isinstance(arq, dict) else arq
+    if not pdf_b64:
+        raise HTTPException(502, f"O PGDAS-D não devolveu declaração de {mes:%m/%Y} (a competência ainda não foi declarada?).")
+    try:
+        total = total_devido(texto_pdf(base64.b64decode(pdf_b64)))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(502, f"Não consegui ler o PDF da declaração de {mes:%m/%Y}: {ex}")
+    if total is None:
+        raise HTTPException(502, "Encontrei a declaração, mas não achei o valor total do débito no PDF.")
+    a.pgdas_valor, a.pgdas_origem, a.pgdas_em = total, "consulta", datetime.now(timezone.utc)
+    if dados.get("numeroDeclaracao") and not a.numero_declaracao:
+        a.numero_declaracao = str(dados["numeroDeclaracao"])
     db.commit()
     return _publica(a)
 

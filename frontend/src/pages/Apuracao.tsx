@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, BadgeCheck, Calculator, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleX, FileDown,
-  FileJson, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Send, ShieldCheck, Wallet, Zap,
+  FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet, Zap,
 } from "lucide-react";
 import { api, baixar, brl, compAtual, fmtCnpj, fmtComp, pct } from "../api";
 import { useApp } from "../contexto";
@@ -14,6 +14,7 @@ type Calculo = { rbt12: string; receita_mes: string; valor_das: string; parcelas
 type Salva = {
   situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string; numero_declaracao?: string | null;
   das_gerado_em?: string | null; fechada: boolean; fechada_em?: string | null; ciencia_quebra: boolean;
+  exige_retificadora: boolean; pgdas_valor?: string | null; erro_etapa?: string | null; erro_msg?: string | null;
 };
 type Mes = { competencia: string; receita: string; folha: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
 type ItemAuditoria = { id: string; titulo: string; status: "ok" | "atencao" | "erro"; detalhe: string; acao: string | null };
@@ -55,7 +56,7 @@ export default function Apuracao() {
   const [comp, setComp] = useState(params.get("comp") || compAtual());
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState("");
-  const [confirmar, setConfirmar] = useState(false);
+  const [confirmar, setConfirmar] = useState<"" | "original" | "retificadora">("");
   const [aba, setAba] = useState("geral");
 
   const carregar = useCallback(async () => {
@@ -89,7 +90,13 @@ export default function Apuracao() {
   const reabrir = () => acao("reabrir", () => api.post(base + "/reabrir"), "Apuração reaberta");
   const ciencia = () => acao("ciencia", () => api.post(base + "/ciencia-quebra"), "Ciência da quebra de sequência registrada");
   const calcularSerpro = () => acao("serpro", () => api.post(base + "/serpro", { transmitir: false }), "Cálculo recebido do PGDAS-D");
-  const transmitir = () => { setConfirmar(false); acao("transmitir", () => api.post(base + "/serpro", { transmitir: true, confirmo: true }), "Declaração transmitida!"); };
+  const transmitir = () => {
+    const retificadora = confirmar === "retificadora";
+    setConfirmar("");
+    acao("transmitir", () => api.post(base + "/serpro", { transmitir: true, confirmo: true, retificadora }),
+      retificadora ? "Declaração retificadora transmitida!" : "Declaração transmitida!");
+  };
+  const consultarPgdas = () => acao("pgdas", () => api.post(base + "/consultar-pgdas"), "Declaração consultada na Receita: veja PGDAS x Sistema na auditoria");
   const gerarDas = () => acao("das", async () => {
     const r = await api.post<{ pdf_base64?: string }>(base + "/das");
     if (!r.pdf_base64) throw new Error("O SERPRO não devolveu o PDF do DAS");
@@ -125,19 +132,19 @@ export default function Apuracao() {
   const acoes: ItemMenu[] = transmitida ? [
     { rotulo: "Gerar e baixar o DAS", icone: <FileDown />, onClick: gerarDas, dica: "Guia em PDF pelo Integra Contador" },
     { rotulo: "Retransmitir (retificar)", icone: <RefreshCw />, onClick: () => avisar("erro", "Para alterar uma declaração transmitida, faça a retificação no PGDAS-D."), dica: "A retificação é feita no portal do Simples", desativado: true },
+    { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
   ] : [
     { rotulo: "Calcular no PGDAS-D", icone: <ShieldCheck />, onClick: calcularSerpro, desativado: !s, dica: s ? "Confere no SERPRO sem transmitir" : "Salve a apuração antes" },
-    { rotulo: "Transmitir declaração", icone: <Send />, onClick: () => setConfirmar(true), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Entrega oficial, não pode ser desfeita" },
+    { rotulo: "Transmitir declaração", icone: <Send />, onClick: () => setConfirmar("original"), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Entrega oficial, não pode ser desfeita" },
+    { rotulo: "Transmitir retificadora", icone: <FilePen />, onClick: () => setConfirmar("retificadora"), desativado: !s?.exige_retificadora || !!quebraPendente, dica: s?.exige_retificadora ? (quebraPendente ? "Resolva a quebra de sequência antes" : "O PGDAS-D já tem declaração desta competência") : "Ativa quando o PGDAS-D pedir a retificadora" },
     { rotulo: "Gerar DAS", icone: <FileDown />, onClick: gerarDas, desativado: true, dica: "Disponível depois de transmitir" },
+    { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
   ];
   const outras: ItemMenu[] = [
     { rotulo: "Faturamento 12 M", icone: <FileText />, onClick: declaracaoFat, dica: `Declaração em PDF: ${fmtComp(mesVizinho(comp, -11))} a ${fmtComp(comp)}` },
     { rotulo: "Relatório de conferência", icone: <FileSpreadsheet />, onClick: conferencia, dica: "Excel com a tributação nota a nota" },
     { rotulo: "Imprimir relatório", icone: <Printer />, onClick: () => window.print(), dica: "Painel e auditoria em PDF" },
     ...(s?.resposta_serpro ? [{ rotulo: "Declaração (resposta do PGDAS-D)", icone: <FileJson />, onClick: declaracao, dica: s.numero_declaracao ? `Nº ${s.numero_declaracao}` : "Dados devolvidos pelo SERPRO" }] : []),
-    fechada
-      ? { rotulo: "Abrir a apuração", icone: <LockOpen />, onClick: reabrir, separador: true, desativado: transmitida, dica: transmitida ? "Transmitida: só por retificação" : "Volta a recalcular com as notas atuais" }
-      : { rotulo: "Fechar apuração", icone: <Lock />, onClick: fechar, separador: true, dica: "Congela valores e notas desta competência" },
   ];
 
   return (
@@ -147,8 +154,11 @@ export default function Apuracao() {
         acoes={<>
           <SeletorCompetencia comp={comp} setComp={setComp} />
           {!fechada && <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar}>{s ? "Recalcular" : "Calcular e salvar"}</Botao>}
-          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "fechar", "reabrir", "declaracao"].includes(ocupado)} />
-          <MenuAcoes rotulo="Ações" variante="primario" icone={<Zap className="h-4 w-4" />} itens={acoes} carregando={["serpro", "transmitir", "das"].includes(ocupado)} />
+          {!fechada
+            ? <Botao variante="secundario" icone={<Lock className="h-4 w-4" />} carregando={ocupado === "fechar"} onClick={fechar} title="Congela valores e notas desta competência">Fechar apuração</Botao>
+            : !transmitida && <Botao variante="secundario" icone={<LockOpen className="h-4 w-4" />} carregando={ocupado === "reabrir"} onClick={reabrir} title="Volta a recalcular com as notas atuais">Abrir apuração</Botao>}
+          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "declaracao"].includes(ocupado)} />
+          <MenuAcoes rotulo="Ações" variante="primario" icone={<Zap className="h-4 w-4" />} itens={acoes} carregando={["serpro", "transmitir", "das", "pgdas"].includes(ocupado)} />
         </>} />
 
       {s && (fechada || transmitida) && (
@@ -160,6 +170,14 @@ export default function Apuracao() {
             {s.das_gerado_em ? " DAS já gerado." : transmitida ? " Falta gerar o DAS." : " Notas novas só entram ao reabrir."}
           </span>
           {!transmitida && <button onClick={reabrir} className="ml-auto font-medium underline-offset-2 hover:underline">Abrir a apuração</button>}
+        </div>
+      )}
+
+      {s?.exige_retificadora && !transmitida && (
+        <div className="surgir mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <FilePen className="h-5 w-5" />
+          <span>O PGDAS-D informou que esta competência <b>já tem declaração</b>. Para entregar, use <b>Ações &gt; Transmitir retificadora</b>.</span>
+          <button onClick={() => setConfirmar("retificadora")} disabled={!!quebraPendente} className="ml-auto font-medium underline-offset-2 hover:underline disabled:opacity-50">Transmitir retificadora</button>
         </div>
       )}
 
@@ -270,7 +288,7 @@ export default function Apuracao() {
           </div>
 
           <div className="space-y-6">
-            <PainelAuditoria itens={previa!.auditoria} onCiencia={ciencia} ocupado={ocupado === "ciencia"} onIr={(d) => navegar(d === "/fator-r" ? `/fator-r?comp=${comp}` : d)} />
+            <PainelAuditoria itens={previa!.auditoria} onCiencia={ciencia} ocupado={ocupado} onConsultar={consultarPgdas} onIr={(d) => navegar(d === "/fator-r" ? `/fator-r?comp=${comp}` : d)} />
             <Cartao titulo="Etapas da competência" icone={<CheckCircle2 />}>
               <ol className="relative space-y-4 border-l-2 border-slate-100 pl-5">
                 <Passo feito={!!s} titulo="Apurar" texto={s ? `Salva em ${new Date(s.atualizado_em.endsWith("Z") || s.atualizado_em.includes("+") ? s.atualizado_em : s.atualizado_em + "Z").toLocaleDateString("pt-BR")}` : "Calcule e salve a prévia"} />
@@ -285,14 +303,14 @@ export default function Apuracao() {
         </div>
       )}
 
-      <Modal aberto={confirmar} titulo="Transmitir PGDAS-D?" onFechar={() => setConfirmar(false)}>
+      <Modal aberto={!!confirmar} titulo={confirmar === "retificadora" ? "Transmitir retificadora do PGDAS-D?" : "Transmitir PGDAS-D?"} onFechar={() => setConfirmar("")}>
         <p className="text-sm text-slate-600">
-          Você vai transmitir a declaração de <b>{empresa.razao_social}</b> da competência <b>{fmtComp(comp)}</b> com receita de <b>{brl(c?.receita_mes)}</b> e DAS de <b>{brl(c?.valor_das)}</b>.
+          Você vai transmitir {confirmar === "retificadora" ? <>uma <b>declaração retificadora</b> (substitui a declaração já entregue)</> : "a declaração"} de <b>{empresa.razao_social}</b> da competência <b>{fmtComp(comp)}</b> com receita de <b>{brl(c?.receita_mes)}</b> e DAS de <b>{brl(c?.valor_das)}</b>.
           A transmissão é oficial, tem custo no Integra Contador e congela a apuração.
         </p>
         <div className="mt-6 flex justify-end gap-2">
-          <Botao variante="secundario" onClick={() => setConfirmar(false)}>Cancelar</Botao>
-          <Botao icone={<Send className="h-4 w-4" />} onClick={transmitir}>Sim, transmitir</Botao>
+          <Botao variante="secundario" onClick={() => setConfirmar("")}>Cancelar</Botao>
+          <Botao icone={<Send className="h-4 w-4" />} onClick={transmitir}>{confirmar === "retificadora" ? "Sim, transmitir retificadora" : "Sim, transmitir"}</Botao>
         </div>
       </Modal>
     </>
@@ -319,7 +337,7 @@ const ICONE_STATUS = {
   erro: { icone: CircleX, cor: "text-rose-500", fundo: "bg-rose-50" },
 };
 
-function PainelAuditoria({ itens, onCiencia, ocupado, onIr }: { itens: ItemAuditoria[]; onCiencia: () => void; ocupado: boolean; onIr: (d: string) => void }) {
+function PainelAuditoria({ itens, onCiencia, onConsultar, ocupado, onIr }: { itens: ItemAuditoria[]; onCiencia: () => void; onConsultar: () => void; ocupado: string; onIr: (d: string) => void }) {
   const n = { erro: itens.filter((i) => i.status === "erro").length, atencao: itens.filter((i) => i.status === "atencao").length };
   return (
     <Cartao titulo="Painel de auditoria" subtitulo={n.erro || n.atencao ? `${n.erro} erro(s) · ${n.atencao} atenção` : "Tudo certo nesta competência"} icone={<ShieldCheck />} semPadding>
@@ -332,7 +350,8 @@ function PainelAuditoria({ itens, onCiencia, ocupado, onIr }: { itens: ItemAudit
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-slate-800">{i.titulo}</p>
                 <p className="text-xs leading-relaxed text-slate-500">{i.detalhe}</p>
-                {i.acao === "ciencia" && <Botao variante="secundario" className="mt-2 !px-2.5 !py-1 text-xs" carregando={ocupado} onClick={onCiencia}>Dar ciência</Botao>}
+                {i.acao === "ciencia" && <Botao variante="secundario" className="mt-2 !px-2.5 !py-1 text-xs" carregando={ocupado === "ciencia"} onClick={onCiencia}>Dar ciência</Botao>}
+                {i.acao === "consultar_pgdas" && <Botao variante="secundario" className="mt-2 !px-2.5 !py-1 text-xs" carregando={ocupado === "pgdas"} onClick={onConsultar}>Consultar na Receita</Botao>}
                 {i.acao && i.acao.startsWith("/") && <button onClick={() => onIr(i.acao!)} className="mt-1 text-xs font-medium text-marca-600 hover:underline">Resolver →</button>}
               </div>
             </li>
