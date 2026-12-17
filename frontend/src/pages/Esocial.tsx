@@ -96,7 +96,7 @@ export default function Esocial() {
 
   return (
     <>
-      <Cabecalho
+      <Cabecalho sobretitulo="Trabalhista"
         titulo="eSocial · Folha de salários"
         subtitulo="A folha informada aqui é usada no RBT12, no Fator R e enviada ao PGDAS-D"
         acoes={<>

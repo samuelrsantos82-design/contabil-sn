@@ -10,7 +10,8 @@ ICONE = os.path.join(SPECPATH, "icone.ico")
 a = Analysis(
     [os.path.join(BACKEND, "iniciar.py")],
     pathex=[BACKEND],
-    datas=[(os.path.join(BACKEND, "app", "static"), "static")] + collect_data_files("fpdf"),
+    datas=[(os.path.join(BACKEND, "app", "static"), "static"),
+           (os.path.join(BACKEND, "app", "dados"), "dados")] + collect_data_files("fpdf"),
     hiddenimports=["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
                    "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on"],
 )

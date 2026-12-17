@@ -65,7 +65,7 @@ export default function Alertas() {
 
   return (
     <>
-      <Cabecalho sobretitulo="Rotina" titulo="Central de alertas"
+      <Cabecalho sobretitulo="Painel/Alerta" titulo="Central de alertas"
         subtitulo={`Riscos e pendências encontrados antes do fechamento de ${fmtComp(comp)}`}
         acoes={<>
           <div className="relative w-64">

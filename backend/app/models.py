@@ -192,6 +192,24 @@ class NotaFiscal(Base):
     empresa: Mapped["Empresa"] = relationship()
 
 
+class Tomador(Base):
+    """Tomador de serviços (cliente das empresas). Chave: CNPJ/CPF, sem duplicar.
+    Cadastrado à mão ou automaticamente ao importar as notas."""
+    __tablename__ = "tomadores"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # automático e sequencial
+    documento: Mapped[str] = mapped_column(String(14), unique=True, index=True)  # CNPJ (14) ou CPF (11)
+    nome: Mapped[str] = mapped_column(String(200))
+    cep: Mapped[str | None] = mapped_column(String(8))
+    logradouro: Mapped[str | None] = mapped_column(String(200))
+    cod_municipio: Mapped[str | None] = mapped_column(String(7))  # código IBGE
+    municipio: Mapped[str | None] = mapped_column(String(120))
+    uf: Mapped[str | None] = mapped_column(String(2))
+    pais: Mapped[str | None] = mapped_column(String(60))
+    origem: Mapped[str | None] = mapped_column(String(10))  # manual | nota | padrao
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
 class ReceitaHistorica(Base):
     """Receita bruta de meses anteriores ao uso do sistema (para o RBT12)."""
     __tablename__ = "receitas_historicas"

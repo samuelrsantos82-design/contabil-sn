@@ -43,6 +43,8 @@ export default function Painel() {
   const [dados, setDados] = useState<Esteira | null>(null);
   const [busca, setBusca] = useState("");
 
+  // Ao entrar no Painel o filtro do topo começa em "Todas as empresas"
+  useEffect(() => { setEmpresaId(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [alertas, setAlertas] = useState<ResumoAlertas | null>(null);
   useEffect(() => { if (comp) api.get<Esteira>(`/api/esteira?competencia=${comp}`).then(setDados); }, [comp]);
   useEffect(() => { if (comp) api.get<ResumoAlertas>(`/api/analise/alertas?competencia=${comp}`).then(setAlertas).catch(() => {}); }, [comp]);

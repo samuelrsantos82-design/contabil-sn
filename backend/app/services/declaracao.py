@@ -56,7 +56,7 @@ class _Pdf(FPDF):
 
 def declaracao_faturamento(empresa: dict, meses: list[tuple[date, Decimal]], local: str, hoje: date,
                            contador: dict | None) -> bytes:
-    """empresa: razao_social, cnpj, endereco, responsavel_legal.
+    """empresa: razao_social, cnpj, endereco, responsavel_legal, responsavel_cpf.
     meses: [(primeiro dia do mês, receita bruta)] do mais antigo ao mais recente.
     contador: nome, crc, cpf (ou None)."""
     pdf = _Pdf(format="A4")
@@ -172,7 +172,9 @@ def declaracao_faturamento(empresa: dict, meses: list[tuple[date, Decimal]], loc
         pdf.set_text_color(*CINZA_TEXTO)
         pdf.multi_cell(larg, 4.5, _t(papel + (f"\n{extra}" if extra else "")), align="C")
 
-    assinatura(18, empresa.get("responsavel_legal"), "Representante legal", None)
+    cpf_resp = empresa.get("responsavel_cpf")
+    assinatura(18, empresa.get("responsavel_legal"), "Representante legal",
+               f"CPF {fmt_cpf(cpf_resp)}" if cpf_resp else "CPF ___.___.___-__")
     c = contador or {}
     extra = " · ".join(x for x in [f"CRC nº {c['crc']}" if c.get("crc") else "",
                                    f"CPF {fmt_cpf(c['cpf'])}" if c.get("cpf") else ""] if x).replace("·", "-")

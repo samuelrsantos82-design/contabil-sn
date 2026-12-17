@@ -371,8 +371,11 @@ def declaracao_faturamento(eid: int, comp: str, db: Session = Depends(get_db)):
     meses = [(x["mes"], x["receita"]) for x in meses_rbt12(db, e, seguinte)]
     c = e.contador or contador_padrao(db)
     local = "/".join(x for x in [(e.municipio or "").title() or None, e.uf] if x)
+    # Responsável legal: o sócio marcado no Quadro Societário (nome e CPF)
+    resp = next((s for s in e.socios if s.responsavel_legal), None)
     pdf = gerar({"razao_social": e.razao_social, "cnpj": e.cnpj, "endereco": endereco_completo(e),
-                 "responsavel_legal": e.responsavel_legal},
+                 "responsavel_legal": (resp.nome if resp else None) or e.responsavel_legal,
+                 "responsavel_cpf": resp.cpf if resp else None},
                 meses, local, date.today(), c and {"nome": c.nome, "crc": c.crc, "cpf": c.cpf})
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="declaracao_faturamento_{e.cnpj}_{comp}.pdf"'})

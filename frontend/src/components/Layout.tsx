@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Bell, Briefcase, Building2, Calculator, Check, ChevronDown, ChevronRight, Download, FileText, Gauge, KeyRound,
-  LayoutDashboard, LogOut, PanelLeftClose, PanelLeftOpen, PieChart, Search, Settings, Tags, TriangleAlert, UserRoundCheck, Users,
+  Bell, Briefcase, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
+  LayoutDashboard, ListTree, LogOut, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compAtual, compararCodigo, Empresa, fmtCnpj, ResumoAlertas } from "../api";
@@ -43,22 +43,29 @@ export default function Layout() {
   const altas = alertas?.resumo.alta ?? 0;
   const totalAlertas = alertas?.alertas.length ?? 0;
   const itens: Item[] = [
-    { para: "/", rotulo: "Painel", icone: LayoutDashboard, grupo: "Rotina", descricao: "Esteira de entregas da competência" },
-    { para: "/alertas", rotulo: "Alertas", icone: TriangleAlert, grupo: "Rotina", descricao: "Riscos e pendências antes do fechamento", selo: totalAlertas },
-    { para: "/notas", rotulo: "Notas fiscais", icone: FileText, grupo: "Rotina", descricao: "Importar e conferir NFS-e" },
-    { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Rotina", descricao: "PGDAS-D e geração do DAS" },
-    { para: "/esocial", rotulo: "eSocial", icone: Briefcase, grupo: "Rotina", descricao: "Folha por competência" },
-    { para: "/relatorio", rotulo: "Relatório analítico", icone: PieChart, grupo: "Análises", descricao: "Evolução de receita, tributos e clientes" },
+    { para: "/", rotulo: "Painel", icone: LayoutDashboard, grupo: "Painel/Alerta", descricao: "Esteira de entregas da competência" },
+    { para: "/alertas", rotulo: "Alerta", icone: TriangleAlert, grupo: "Painel/Alerta", descricao: "Riscos e pendências antes do fechamento", selo: totalAlertas },
+    { para: "/notas", rotulo: "Notas Fiscais", icone: FileText, grupo: "Tributário", descricao: "Importar e conferir NFS-e" },
+    { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Tributário", descricao: "PGDAS-D e geração do DAS" },
+    { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
+    { para: "/esocial", rotulo: "e-Social", icone: Briefcase, grupo: "Trabalhista", descricao: "Folha por competência" },
+    { para: "/contabil/plano-de-contas", rotulo: "Plano de Contas", icone: ListTree, grupo: "Contábil", descricao: "Em breve" },
+    { para: "/contabil/configuracao", rotulo: "Configuração Contábil", icone: SlidersHorizontal, grupo: "Contábil", descricao: "Em breve" },
+    { para: "/contabil/balancete", rotulo: "Balancete", icone: Scale, grupo: "Contábil", descricao: "Em breve" },
+    { para: "/relatorio", rotulo: "Relatório Analítico", icone: PieChart, grupo: "Análises", descricao: "Evolução de receita, tributos e clientes" },
     { para: "/fator-r", rotulo: "Simulador Fator R", icone: Gauge, grupo: "Análises", descricao: "Anexo III x V e projeção da folha" },
     { para: "/empresas", rotulo: "Empresas", icone: Building2, grupo: "Cadastros", descricao: "Clientes do escritório" },
     { para: "/contadores", rotulo: "Contadores", icone: UserRoundCheck, grupo: "Cadastros", descricao: "Contador responsável e CRC" },
     { para: "/cnae", rotulo: "CNAE", icone: Tags, grupo: "Cadastros", descricao: "Classificação para o Simples" },
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound, grupo: "Cadastros", descricao: "Certificados A1" },
-    ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users, grupo: "Sistema", descricao: "Acesso da equipe" }] : []),
-    { para: "/configuracoes", rotulo: "Configurações", icone: Settings, grupo: "Sistema", descricao: "Integrações e preferências" },
+    ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users, grupo: "Sistemas", descricao: "Acesso da equipe" }] : []),
+    { para: "/configuracoes", rotulo: "Configurações", icone: Settings, grupo: "Sistemas", descricao: "Integrações e preferências" },
   ];
   const grupos = [...new Set(itens.map((i) => i.grupo))];
   const atual = itens.find((i) => (i.para === "/" ? local.pathname === "/" : local.pathname.startsWith(i.para)));
+  // Grupos do menu começam recolhidos; o usuário abre o que quiser
+  const [abertos, setAbertos] = useState<Set<string>>(() => new Set());
+  const alternarGrupo = (g: string) => setAbertos((a) => { const n = new Set(a); if (n.has(g)) n.delete(g); else n.add(g); return n; });
 
   const sair = async () => {
     await api.post("/api/auth/logout");
@@ -93,26 +100,42 @@ export default function Layout() {
         )}
 
         <nav className={`relative flex-1 overflow-y-auto pb-4 ${recolhido ? "px-2" : "px-3"}`}>
-          {grupos.map((g) => (
-            <div key={g} className="mt-3 first:mt-1">
-              {!recolhido ? <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-marca-400/80">{g}</p> : <div className="mx-3 mb-2 border-t border-white/10" />}
-              <div className="space-y-0.5">
-                {itens.filter((i) => i.grupo === g).map(({ para, rotulo, icone: I, selo }) => (
-                  <NavLink key={para} to={para} end={para === "/"} title={recolhido ? rotulo : undefined}
-                    className={({ isActive }) => `group relative flex items-center gap-3 rounded-xl py-2 text-sm font-medium transition ${recolhido ? "justify-center px-0" : "px-3"} ${isActive ? "bg-gradient-to-r from-white/[0.14] to-white/[0.04] text-white shadow-inner ring-1 ring-white/10" : "text-marca-200/90 hover:bg-white/[0.06] hover:text-white"}`}>
-                    {({ isActive }) => (<>
-                      {isActive && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-orange-300 to-orange-500" />}
-                      <I className={`h-[18px] w-[18px] shrink-0 ${isActive ? "text-orange-300" : "text-marca-300 group-hover:text-white"}`} />
-                      {!recolhido && <span className="truncate">{rotulo}</span>}
-                      {!!selo && (recolhido
-                        ? <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-orange-400 ring-2 ring-marca-950" />
-                        : <span className={`ml-auto rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${altas ? "bg-orange-500 text-white" : "bg-white/15 text-marca-100"}`}>{selo}</span>)}
-                    </>)}
-                  </NavLink>
-                ))}
+          {grupos.map((g) => {
+            const doGrupo = itens.filter((i) => i.grupo === g);
+            const aberto = recolhido || abertos.has(g);
+            const ativo = atual?.grupo === g;
+            const seloGrupo = doGrupo.reduce((t, i) => t + (i.selo ?? 0), 0);
+            return (
+              <div key={g} className="mt-1.5 first:mt-1">
+                {!recolhido ? (
+                  <button onClick={() => alternarGrupo(g)} aria-expanded={aberto}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] font-bold uppercase tracking-[0.08em] text-orange-400 transition hover:bg-white/[0.06] hover:text-orange-300 ${ativo ? "bg-white/[0.04]" : ""}`}>
+                    <span className="truncate">{g}</span>
+                    {ativo && !aberto && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-orange-300" />}
+                    {!aberto && !!seloGrupo && <span className={`rounded-full px-1.5 py-px text-[10px] font-semibold normal-case tracking-normal tabular-nums ${altas ? "bg-orange-500 text-white" : "bg-white/15 text-marca-100"}`}>{seloGrupo}</span>}
+                    <ChevronDown className={`ml-auto h-4 w-4 shrink-0 transition-transform ${aberto ? "" : "-rotate-90"}`} />
+                  </button>
+                ) : <div className="mx-3 mb-2 mt-3 border-t border-white/10" />}
+                {aberto && (
+                <div className={`space-y-0.5 ${recolhido ? "" : "mb-1 mt-0.5 pl-2"}`}>
+                  {doGrupo.map(({ para, rotulo, icone: I, selo }) => (
+                    <NavLink key={para} to={para} end={para === "/"} title={recolhido ? rotulo : undefined}
+                      className={({ isActive }) => `group relative flex items-center gap-3 rounded-xl py-2 text-sm font-medium transition ${recolhido ? "justify-center px-0" : "px-3"} ${isActive ? "bg-gradient-to-r from-white/[0.14] to-white/[0.04] text-white shadow-inner ring-1 ring-white/10" : "text-marca-200/90 hover:bg-white/[0.06] hover:text-white"}`}>
+                      {({ isActive }) => (<>
+                        {isActive && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-orange-300 to-orange-500" />}
+                        <I className={`h-[18px] w-[18px] shrink-0 ${isActive ? "text-orange-300" : "text-marca-300 group-hover:text-white"}`} />
+                        {!recolhido && <span className="truncate">{rotulo}</span>}
+                        {!!selo && (recolhido
+                          ? <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-orange-400 ring-2 ring-marca-950" />
+                          : <span className={`ml-auto rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${altas ? "bg-orange-500 text-white" : "bg-white/15 text-marca-100"}`}>{selo}</span>)}
+                      </>)}
+                    </NavLink>
+                  ))}
+                </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </nav>
 
         {atualizacao?.disponivel && (

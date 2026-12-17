@@ -32,10 +32,26 @@ def init_db():
 
     engine = get_engine()
     tinha_socios = inspect(engine).has_table("empresa_socios")
+    tinha_tomadores = inspect(engine).has_table("tomadores")
     Base.metadata.create_all(engine)
     _adicionar_colunas_novas(engine)
     if not tinha_socios:
         _migrar_responsavel_para_socios(engine)
+    _preparar_tomadores(engine, importar_notas=not tinha_tomadores)
+
+
+def _preparar_tomadores(engine, importar_notas: bool):
+    """v0.8.0: garante o Tomador Padrão (código 1) e, na primeira vez, cadastra
+    os tomadores das notas que já estavam importadas."""
+    from sqlalchemy.orm import Session
+
+    from .services.tomadores import garantir_padrao, importar_das_notas
+
+    with Session(engine) as db:
+        garantir_padrao(db)
+        if importar_notas:
+            importar_das_notas(db)
+        db.commit()
 
 
 def _adicionar_colunas_novas(engine):

@@ -15,6 +15,7 @@ from ..models import ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
 from ..services.nfse_adn import ErroADN, baixar_com_certificado, diagnosticar
 from ..services.nfse_parser import chave_cancelada, ler_nfse
+from ..services.tomadores import registrar, registrar_da_nota
 
 router = APIRouter(prefix="/api", tags=["notas"], dependencies=[Depends(usuario_atual)])
 
@@ -49,7 +50,9 @@ def gravar_xml(db: Session, e: Empresa, xml: str, nsu: int | None = None) -> str
                                                 NotaFiscal.chave_acesso == d.chave_acesso))
     if existe:
         return "repetida"
-    db.add(NotaFiscal(empresa_id=e.id, nsu=nsu, tipo=tipo, xml=xml, **d.__dict__))
+    n = NotaFiscal(empresa_id=e.id, nsu=nsu, tipo=tipo, xml=xml, **d.__dict__)
+    db.add(n)
+    registrar_da_nota(db, n)
     return "nova"
 
 
@@ -267,6 +270,8 @@ def validar_linhas(db: Session, e: Empresa, texto: str) -> list[dict]:
         NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida"))}
     nomes = dict(db.execute(select(NotaFiscal.tomador_doc, NotaFiscal.tomador_nome).where(
         NotaFiscal.tomador_nome.is_not(None))).all())
+    from ..models import Tomador
+    nomes |= {d: n for d, n in db.execute(select(Tomador.documento, Tomador.nome)).all() if n != d}
     linhas, vistos = [], set()
     for i, bruta in enumerate(texto.replace("\r", "").split("\n"), start=1):
         if not bruta.strip():
@@ -352,6 +357,7 @@ def importar_manual(eid: int, dados: TextoManual, db: Session = Depends(get_db))
             competencia=emissao, prestador_doc=e.cnpj, prestador_nome=e.razao_social,
             tomador_doc=x["tomador_doc"], tomador_nome=x["tomador_nome"], descricao_servico=x["servico"],
             valor_servico=v, valor_iss=Decimal(0), iss_retido=False, valor_liquido=v, xml=""))
+        registrar(db, x["tomador_doc"], x["tomador_nome"])
     db.commit()
     return {"importadas": len(linhas), "total": str(sum((Decimal(x["valor"]) for x in linhas), Decimal(0)))}
 
