@@ -41,12 +41,17 @@ export type Empresa = {
   data_abertura?: string; anexo_padrao: string; fator_r: boolean; certificado_id?: number | null;
   ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number; rbt12_meses?: number;
   certificado?: { titular: string; validade: string };
+  logradouro?: string | null; numero?: string | null; complemento?: string | null; bairro?: string | null; cep?: string | null;
+  responsavel_legal?: string | null; contador_id?: number | null; endereco_completo?: string;
+  contador?: { id: number; nome: string; crc?: string | null } | null;
 };
+export type Contador = { id: number; codigo?: string | null; nome: string; cpf?: string | null; crc?: string | null; empresas: number };
+export const fmtCpf = (c?: string | null) => (c && c.length === 11 ? c.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : c ?? "");
 export type Nota = {
   id: number; chave_acesso: string; tipo: "emitida" | "recebida"; numero?: string; data_emissao?: string;
   competencia?: string; prestador_doc?: string; prestador_nome?: string; tomador_doc?: string; tomador_nome?: string;
   codigo_servico?: string; descricao_servico?: string; valor_servico: string; valor_iss: string; iss_retido: boolean;
-  valor_liquido: string; cancelada: boolean; anexo?: string | null;
+  valor_liquido: string; cancelada: boolean; anexo?: string | null; manual?: boolean;
   empresa_id?: number; empresa_nome?: string;
 };
 

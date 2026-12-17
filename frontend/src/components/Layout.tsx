@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell, Briefcase, Building2, Calculator, Check, ChevronDown, ChevronRight, Download, FileText, Gauge, KeyRound,
-  LayoutDashboard, LogOut, PanelLeftClose, PanelLeftOpen, PieChart, Search, Settings, Tags, TriangleAlert, Users,
+  LayoutDashboard, LogOut, PanelLeftClose, PanelLeftOpen, PieChart, Search, Settings, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compAtual, compararCodigo, Empresa, fmtCnpj, ResumoAlertas } from "../api";
@@ -51,6 +51,7 @@ export default function Layout() {
     { para: "/relatorio", rotulo: "Relatório analítico", icone: PieChart, grupo: "Análises", descricao: "Evolução de receita, tributos e clientes" },
     { para: "/fator-r", rotulo: "Simulador Fator R", icone: Gauge, grupo: "Análises", descricao: "Anexo III x V e projeção da folha" },
     { para: "/empresas", rotulo: "Empresas", icone: Building2, grupo: "Cadastros", descricao: "Clientes do escritório" },
+    { para: "/contadores", rotulo: "Contadores", icone: UserRoundCheck, grupo: "Cadastros", descricao: "Contador responsável e CRC" },
     { para: "/cnae", rotulo: "CNAE", icone: Tags, grupo: "Cadastros", descricao: "Classificação para o Simples" },
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound, grupo: "Cadastros", descricao: "Certificados A1" },
     ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users, grupo: "Sistema", descricao: "Acesso da equipe" }] : []),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, BadgeCheck, Calculator, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleX, FileDown,
-  FileJson, FileSpreadsheet, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Send, ShieldCheck, Wallet, Zap,
+  FileJson, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Send, ShieldCheck, Wallet, Zap,
 } from "lucide-react";
 import { api, baixar, brl, compAtual, fmtCnpj, fmtComp, pct } from "../api";
 import { useApp } from "../contexto";
@@ -99,6 +99,7 @@ export default function Apuracao() {
     a.click();
   }, "DAS gerado");
   const conferencia = () => acao("conferencia", () => baixar(base + "/conferencia", `conferencia_${empresa!.cnpj}_${comp}.xlsx`), "Relatório de conferência baixado");
+  const declaracaoFat = () => acao("declaracao", () => baixar(base + "/declaracao-faturamento", `declaracao_faturamento_${empresa!.cnpj}_${comp}.pdf`), "Declaração de faturamento gerada");
   const declaracao = () => {
     const blob = new Blob([JSON.stringify(previa?.salva?.resposta_serpro ?? {}, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -130,6 +131,7 @@ export default function Apuracao() {
     { rotulo: "Gerar DAS", icone: <FileDown />, onClick: gerarDas, desativado: true, dica: "Disponível depois de transmitir" },
   ];
   const outras: ItemMenu[] = [
+    { rotulo: "Faturamento 12 M", icone: <FileText />, onClick: declaracaoFat, dica: `Declaração em PDF: ${fmtComp(mesVizinho(comp, -11))} a ${fmtComp(comp)}` },
     { rotulo: "Relatório de conferência", icone: <FileSpreadsheet />, onClick: conferencia, dica: "Excel com a tributação nota a nota" },
     { rotulo: "Imprimir relatório", icone: <Printer />, onClick: () => window.print(), dica: "Painel e auditoria em PDF" },
     ...(s?.resposta_serpro ? [{ rotulo: "Declaração (resposta do PGDAS-D)", icone: <FileJson />, onClick: declaracao, dica: s.numero_declaracao ? `Nº ${s.numero_declaracao}` : "Dados devolvidos pelo SERPRO" }] : []),
@@ -145,7 +147,7 @@ export default function Apuracao() {
         acoes={<>
           <SeletorCompetencia comp={comp} setComp={setComp} />
           {!fechada && <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar}>{s ? "Recalcular" : "Calcular e salvar"}</Botao>}
-          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "fechar", "reabrir"].includes(ocupado)} />
+          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "fechar", "reabrir", "declaracao"].includes(ocupado)} />
           <MenuAcoes rotulo="Ações" variante="primario" icone={<Zap className="h-4 w-4" />} itens={acoes} carregando={["serpro", "transmitir", "das"].includes(ocupado)} />
         </>} />
 

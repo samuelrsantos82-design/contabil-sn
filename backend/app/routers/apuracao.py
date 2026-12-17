@@ -357,3 +357,22 @@ def gerar_das(eid: int, comp: str, db: Session = Depends(get_db)):
     elif isinstance(dados, dict):
         pdf = dados.get("pdf")
     return {"pdf_base64": pdf, "mensagens": resp.get("mensagens", [])}
+
+
+@router.get("/{comp}/declaracao-faturamento")
+def declaracao_faturamento(eid: int, comp: str, db: Session = Depends(get_db)):
+    """PDF da declaração de faturamento dos 12 meses que terminam na competência escolhida."""
+    from fastapi.responses import Response
+    from ..services.declaracao import declaracao_faturamento as gerar
+    from .empresas import contador_padrao, endereco_completo
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    seguinte = date(mes.year + (mes.month == 12), mes.month % 12 + 1, 1)
+    meses = [(x["mes"], x["receita"]) for x in meses_rbt12(db, e, seguinte)]
+    c = e.contador or contador_padrao(db)
+    local = "/".join(x for x in [(e.municipio or "").title() or None, e.uf] if x)
+    pdf = gerar({"razao_social": e.razao_social, "cnpj": e.cnpj, "endereco": endereco_completo(e),
+                 "responsavel_legal": e.responsavel_legal},
+                meses, local, date.today(), c and {"nome": c.nome, "crc": c.crc, "cpf": c.cpf})
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="declaracao_faturamento_{e.cnpj}_{comp}.pdf"'})

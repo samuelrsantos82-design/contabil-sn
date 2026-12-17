@@ -2,13 +2,15 @@
 # Rode a partir da pasta backend: pyinstaller ../packaging/contabil.spec --noconfirm
 import os
 
+from PyInstaller.utils.hooks import collect_data_files
+
 BACKEND = os.path.abspath(os.path.join(SPECPATH, "..", "backend"))
 ICONE = os.path.join(SPECPATH, "icone.ico")
 
 a = Analysis(
     [os.path.join(BACKEND, "iniciar.py")],
     pathex=[BACKEND],
-    datas=[(os.path.join(BACKEND, "app", "static"), "static")],
+    datas=[(os.path.join(BACKEND, "app", "static"), "static")] + collect_data_files("fpdf"),
     hiddenimports=["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
                    "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on"],
 )

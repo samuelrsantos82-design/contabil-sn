@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CloudDownload, FileText, Upload, Download, PlugZap, CheckCircle2, XCircle } from "lucide-react";
+import { CloudDownload, FileText, Upload, Download, PlugZap, CheckCircle2, XCircle, PenLine, Trash2 } from "lucide-react";
+import LancamentoManual from "../components/LancamentoManual";
 import { api, brl, fmtCnpj, fmtComp, fmtData, Nota } from "../api";
 import { useApp } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
@@ -28,6 +29,7 @@ export default function Notas() {
   const [testando, setTestando] = useState(false);
   const [teste, setTeste] = useState<Teste | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
+  const [manual, setManual] = useState(false);
 
   const carregar = useCallback(async () => {
     if (eid === undefined) return;
@@ -113,6 +115,17 @@ export default function Notas() {
     carregar();
   };
 
+  const excluir = async (n: Nota) => {
+    if (!window.confirm(`Excluir a nota ${n.numero} lançada manualmente?`)) return;
+    try {
+      await api.del(`/api/notas/${n.id}`);
+      avisar("ok", "Nota excluída");
+      carregar();
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    }
+  };
+
   if (!empresa && !todas) return <Vazio icone={<FileText />} titulo="Cadastre uma empresa primeiro" />;
 
   return (
@@ -123,6 +136,8 @@ export default function Notas() {
         acoes={<>
           <input ref={arquivo} type="file" accept=".xml,.zip" multiple hidden onChange={(e) => enviarXml(e.target.files)} />
           <Botao variante="secundario" icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar XML/ZIP</Botao>
+          <Botao variante="secundario" icone={<PenLine className="h-4 w-4" />} disabled={todas} onClick={() => setManual(true)}
+            title={todas ? "Escolha uma empresa no topo para lançar notas manualmente" : "Colar notas de uma planilha do Excel"}>Manual</Botao>
           {!todas && <Botao variante="secundario" icone={<PlugZap className="h-4 w-4" />} carregando={testando} onClick={testarPortal}
             title="Verifica se o certificado e a procuração estão funcionando, sem importar nada">Testar conexão</Botao>}
           <Botao icone={<CloudDownload className="h-4 w-4" />} carregando={buscando} onClick={buscarPortal}
@@ -130,6 +145,8 @@ export default function Notas() {
             {todas ? `Buscar no Portal (todas)${progresso ? ` ${progresso}` : ""}` : "Buscar no Portal Nacional"}</Botao>
         </>}
       />
+
+      {manual && empresa && <LancamentoManual empresaId={empresa.id} empresaNome={empresa.razao_social} onFechar={() => setManual(false)} onImportou={carregar} />}
 
       <Modal aberto={!!falhas} titulo="Empresas que não foram buscadas" onFechar={() => setFalhas(null)} largura="max-w-2xl">
         <div className="max-h-[60vh] space-y-3 overflow-y-auto text-sm">
@@ -196,7 +213,7 @@ export default function Notas() {
                 {dados.notas.map((n) => (
                   <tr key={n.id} className={n.cancelada ? "opacity-50" : ""}>
                     {todas && <td><p className="max-w-44 truncate text-xs font-medium" title={n.empresa_nome}>{n.empresa_nome}</p></td>}
-                    <td className="font-medium">{n.numero}{n.cancelada && <> <Selo cor="vermelho">cancelada</Selo></>}</td>
+                    <td className="whitespace-nowrap font-medium">{n.numero}{n.cancelada && <> <Selo cor="vermelho">cancelada</Selo></>}{n.manual && <> <Selo cor="azul">manual</Selo></>}</td>
                     <td>{fmtData(n.data_emissao)}</td>
                     <td><p className="max-w-56 truncate">{tipo === "emitida" ? n.tomador_nome : n.prestador_nome}</p><p className="font-mono text-xs text-slate-400">{fmtCnpj(tipo === "emitida" ? n.tomador_doc : n.prestador_doc)}</p></td>
                     <td><p className="max-w-64 truncate" title={n.descricao_servico}>{n.descricao_servico}</p><p className="text-xs text-slate-400">{n.codigo_servico}</p></td>
@@ -210,7 +227,9 @@ export default function Notas() {
                         </select>
                       </td>
                     )}
-                    <td><a href={`/api/notas/${n.id}/xml`} className="text-slate-400 hover:text-marca-600" title="Baixar XML"><Download className="h-4 w-4" /></a></td>
+                    <td>{n.manual
+                      ? <button onClick={() => excluir(n)} className="text-slate-400 hover:text-rose-600" title="Excluir nota lançada manualmente"><Trash2 className="h-4 w-4" /></button>
+                      : <a href={`/api/notas/${n.id}/xml`} className="text-slate-400 hover:text-marca-600" title="Baixar XML"><Download className="h-4 w-4" /></a>}</td>
                   </tr>
                 ))}
               </tbody>
