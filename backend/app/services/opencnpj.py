@@ -7,6 +7,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 import httpx
 
@@ -35,7 +36,12 @@ class DadosCnpj:
     bairro: str | None = None
     cep: str | None = None
     responsavel_legal: str | None = None
-    socios: list[dict] = field(default_factory=list)  # [{nome, qualificacao}]
+    # [{nome, qualificacao, cpf (só se vier completo), cpf_parcial (mascarado pela Receita), tipo}]
+    socios: list[dict] = field(default_factory=list)
+    telefone: str | None = None
+    email: str | None = None
+    natureza_juridica: str | None = None
+    capital_social: Decimal | None = None
 
 
 # Qualificações que representam a empresa, da mais provável para a menos
@@ -56,6 +62,38 @@ def _logradouro(js: dict) -> str | None:
     if not nome:
         return None
     return f"{tipo} {nome}" if tipo and not nome.upper().startswith(tipo.upper()) else nome
+
+
+def _telefones(js: dict) -> str | None:
+    """Telefones da Receita, ex. "(11) 2395-8400". Fax vai por último."""
+    itens = js.get("telefones")
+    if not isinstance(itens, list):
+        itens = [{"ddd": js.get("ddd_telefone_1") or js.get("ddd"), "numero": js.get("telefone") or js.get("telefone_1")}]
+    res = []
+    for t in sorted((t for t in itens if isinstance(t, dict)), key=lambda t: bool(t.get("is_fax"))):
+        ddd, num = so_digitos(t.get("ddd")), so_digitos(t.get("numero"))
+        if not num:
+            continue
+        num = f"{num[:-4]}-{num[-4:]}" if len(num) >= 8 else num
+        tel = f"({ddd}) {num}" if ddd else num
+        if tel not in res:
+            res.append(tel)
+    return " / ".join(res) or None
+
+
+def _valor(v) -> Decimal | None:
+    """Aceita "120000000000,00", "1.000,50", 1000.5."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return Decimal(str(v)).quantize(Decimal("0.01"))
+    t = str(v).strip()
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return Decimal(t).quantize(Decimal("0.01"))
+    except InvalidOperation:
+        return None
 
 
 def so_digitos(v) -> str:
@@ -118,9 +156,13 @@ def interpretar(js: dict, cnpj: str) -> DadosCnpj:
     socios = []
     for q in js.get("QSA") or js.get("qsa") or js.get("socios") or []:
         if isinstance(q, dict) and _texto(q.get("nome_socio") or q.get("nome")):
+            doc = str(q.get("cnpj_cpf_socio") or q.get("cpf") or "").strip()
             socios.append({"nome": _texto(q.get("nome_socio") or q.get("nome")),
                            "qualificacao": _texto(q.get("qualificacao_socio") or q.get("qualificacao")),
-                           "tipo": _texto(q.get("identificador_socio"))})
+                           "tipo": _texto(q.get("identificador_socio")),
+                           # A Receita mascara o CPF (***123456**): só aproveitamos se vier completo
+                           "cpf": doc if re.fullmatch(r"\d{11}", doc) else None,
+                           "cpf_parcial": doc if "*" in doc else None})
     razao = _texto(js.get("razao_social") or js.get("nome"))
     if not razao:
         raise ErroConsulta("Resposta sem razão social")
@@ -140,7 +182,11 @@ def interpretar(js: dict, cnpj: str) -> DadosCnpj:
         bairro=_texto(js.get("bairro")),
         cep=so_digitos(js.get("cep")) or None,
         responsavel_legal=_representante(socios),
-        socios=[{"nome": x["nome"], "qualificacao": x["qualificacao"]} for x in socios],
+        socios=socios,
+        telefone=_telefones(js),
+        email=(_texto(js.get("email")) or "").lower() or None,
+        natureza_juridica=_texto(js.get("natureza_juridica")),
+        capital_social=_valor(js.get("capital_social")),
     )
 
 

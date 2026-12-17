@@ -28,9 +28,14 @@ def get_engine():
 def init_db():
     from . import models  # noqa: F401
 
+    from sqlalchemy import inspect
+
     engine = get_engine()
+    tinha_socios = inspect(engine).has_table("empresa_socios")
     Base.metadata.create_all(engine)
     _adicionar_colunas_novas(engine)
+    if not tinha_socios:
+        _migrar_responsavel_para_socios(engine)
 
 
 def _adicionar_colunas_novas(engine):
@@ -53,6 +58,22 @@ def _adicionar_colunas_novas(engine):
                     v = col.default.arg
                     padrao = f" DEFAULT {int(v) if isinstance(v, bool) else repr(v)}"
                 conn.execute(text(f'ALTER TABLE {tabela.name} ADD COLUMN {col.name} {tipo}{padrao}'))
+
+
+def _migrar_responsavel_para_socios(engine):
+    """v0.7.0: o responsável legal passa a ser um sócio do Quadro Societário.
+    Roda uma vez (quando a tabela de sócios é criada) e não apaga nada:
+    o nome continua também em empresas.responsavel_legal."""
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        linhas = conn.execute(text(
+            "SELECT id, responsavel_legal FROM empresas "
+            "WHERE responsavel_legal IS NOT NULL AND TRIM(responsavel_legal) <> ''")).all()
+        for eid, nome in linhas:
+            conn.execute(text(
+                "INSERT INTO empresa_socios (empresa_id, ordem, nome, responsavel_legal, valor_cotas) "
+                "VALUES (:e, 0, :n, :r, 0)"), {"e": eid, "n": nome.strip()[:200], "r": True})
 
 
 def get_db():
