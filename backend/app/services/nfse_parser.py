@@ -132,3 +132,25 @@ def chave_cancelada(xml: str) -> str | None:
     if not any(raiz.find(f".//{{*}}{ev}") is not None for ev in EVENTOS_CANCELAMENTO):
         return None
     return _t(raiz, "chNFSe")
+
+
+PAISES_BRASIL = {"", "BR", "BRA", "1058", "BRASIL", "BRAZIL"}
+
+
+def tomador_exterior(xml: str) -> str | None:
+    """Se o tomador da NFS-e é do exterior, devolve o país (código cPais da DPS, ou "" se
+    não informado). Sinais no leiaute nacional: NIF / cNaoNIF no lugar de CNPJ/CPF, ou
+    endereço no grupo endExt. Devolve None para tomador do Brasil."""
+    try:
+        raiz = fromstring(xml.encode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    toma = raiz.find(".//{*}infDPS/{*}toma")
+    if toma is None:
+        return None
+    ext = toma.find("{*}end/{*}endExt")
+    if ext is not None:
+        return (_t(ext, "cPais") or "").upper()
+    if toma.find("{*}NIF") is not None or toma.find("{*}cNaoNIF") is not None:
+        return ""
+    return None

@@ -174,7 +174,8 @@ ATIVIDADES_PADRAO = {
 
 
 def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
-                      receitas_anteriores: dict | None = None, folhas: dict | None = None) -> dict:
+                      receitas_anteriores: dict | None = None, folhas: dict | None = None,
+                      tipo: int = 1) -> dict:
     """Monta o objeto 'declaracao' do TRANSDECLARACAO11 a partir das parcelas apuradas.
 
     Regras do manual (Entregar Declaração Mensal):
@@ -182,6 +183,7 @@ def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
     - sem receita no mês (sem movimento), o estabelecimento vai SEM a lista de atividades.
     receitas_anteriores / folhas: {AAAAMM: valor} dos meses anteriores (o PGDAS-D ignora
     os que já foram declarados; servem para a 1ª declaração e para o Fator R).
+    tipo: 1 = Original, 2 = Retificadora.
     """
     por_atividade: dict[int, float] = {}
     for p in parcelas:
@@ -195,7 +197,7 @@ def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
         estab["atividades"] = [{"idAtividade": ida, "valorAtividade": v, "receitasAtividade": [{"valor": v}]}
                                for ida, v in por_atividade.items()]
     decl = {
-        "tipoDeclaracao": 1,
+        "tipoDeclaracao": tipo,
         "receitaPaCompetenciaInterno": round(sum(por_atividade.values()), 2) if por_atividade else 0,
         "receitaPaCompetenciaExterno": 0,
         "estabelecimentos": [estab],
@@ -209,3 +211,39 @@ def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
         if not decl["folhasSalario"]:
             del decl["folhasSalario"]
     return decl
+
+
+# ---- Retorno do PGDAS-D ------------------------------------------------
+_RETIFICADORA = re.compile(r"correto\s+[ée]\s+2\s*-?\s*retificadora|tipo\s+de\s+declara[çc][ãa]o.*retificadora", re.I)
+
+
+def pede_retificadora(msg: str | None) -> bool:
+    """O PGDAS-D recusa a original quando a competência já foi declarada:
+    'O tipo de declaração 1-Original não está de acordo com a base de dados. O correto é 2-Retificadora.'"""
+    return bool(msg and _RETIFICADORA.search(msg))
+
+
+_CHAVES_TOTAL = ("valorTotalDevido", "valorTotal", "valorDevidoTotal", "totalDevido", "valorTotalDebito")
+
+
+def valor_devido(resp: dict | None) -> float | None:
+    """Valor total do DAS no retorno do TRANSDECLARACAO11 (calcular ou transmitir).
+    O retorno traz 'valoresDevidos' (lista por tributo); outras versões trazem um total."""
+    dados = (resp or {}).get("dados")
+    if isinstance(dados, list):
+        dados = dados[0] if dados else None
+    if not isinstance(dados, dict):
+        return None
+    for k in _CHAVES_TOTAL:
+        if isinstance(dados.get(k), (int, float, str)) and str(dados[k]).strip():
+            try:
+                return round(float(dados[k]), 2)
+            except ValueError:
+                pass
+    lista = dados.get("valoresDevidos")
+    if isinstance(lista, list) and lista:
+        try:
+            return round(sum(float(x.get("valor") or 0) for x in lista if isinstance(x, dict)), 2)
+        except (TypeError, ValueError):
+            return None
+    return None

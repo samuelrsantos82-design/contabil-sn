@@ -22,6 +22,7 @@ FATOR_R_MINIMO = D("0.28")
 SUBLIMITE = simples.LIMITES[4]  # R$ 3,6 milhões
 LIMITE = simples.LIMITES[5]  # R$ 4,8 milhões
 FUSO_BR = timedelta(hours=-3)  # horário de Brasília (sem horário de verão desde 2019)
+TOLERANCIA_PGDAS = D("0.10")  # diferença de arredondamento aceita entre o PGDAS-D e o sistema
 
 
 def _comp(competencia: str) -> date:
@@ -488,4 +489,61 @@ def auditoria(db: Session, e: Empresa, comp: date, res, folha12: D, a: Apuracao 
                            f"{len(retidas)} nota(s) com ISS retido ({_brl(v)}): ISS fora do DAS nessa receita."))
     else:
         itens.append(_item("iss_retido", "ISS retido", "ok", "Nenhuma retenção de ISS no mês."))
+
+    # 10. Serviço prestado ao exterior (tomador fora do Brasil)
+    exterior = notas_exterior(db, [n for n in do_mes if not n.cancelada])
+    if exterior:
+        v = sum((n.valor_servico for n, _ in exterior), D(0))
+        paises = sorted({p for _, p in exterior if p})
+        onde = f" ({', '.join(paises)})" if paises else ""
+        itens.append(_item("exterior", "Serviço prestado ao exterior", "atencao",
+                           f"{len(exterior)} nota(s) para tomador do exterior{onde}, total {_brl(v)}. "
+                           "É receita de exportação de serviços: no PGDAS-D declare como mercado externo "
+                           "(sem PIS, COFINS e ISS). Confira antes de transmitir.", "/notas"))
+    else:
+        itens.append(_item("exterior", "Serviço prestado ao exterior", "ok", "Nenhum tomador do exterior no mês."))
+
+    # 11. PGDAS x Sistema: valor do PGDAS-D (Receita Federal) x valor calculado aqui
+    sistema = a.valor_das if a and a.fechada else res.valor_das
+    pendente = bool(a and (a.situacao == "transmitida" or a.exige_retificadora))
+    if not a or a.pgdas_valor is None:
+        itens.append(_item("pgdas", "PGDAS x Sistema", "atencao" if pendente else "ok",
+                           ("Ainda sem o valor do PGDAS-D desta competência. "
+                            "Consulte a declaração na Receita para comparar."),
+                           "consultar_pgdas"))
+    else:
+        dif = D(a.pgdas_valor) - D(sistema)
+        fonte = {"consulta": "declaração na Receita", "transmissao": "transmissão",
+                 "calculo": "cálculo no PGDAS-D"}.get(a.pgdas_origem or "", "PGDAS-D")
+        quando = f" em {utc(a.pgdas_em) + FUSO_BR:%d/%m/%Y}" if a.pgdas_em else ""
+        base_txt = f"PGDAS-D {_brl(a.pgdas_valor)} ({fonte}{quando}) x Sistema {_brl(sistema)}"
+        if abs(dif) <= TOLERANCIA_PGDAS:
+            itens.append(_item("pgdas", "PGDAS x Sistema", "ok", f"{base_txt}: valores iguais."
+                               + (f" Diferença de arredondamento de {_brl(abs(dif))}." if dif else ""),
+                               "consultar_pgdas"))
+        else:
+            itens.append(_item("pgdas", "PGDAS x Sistema", "erro",
+                               f"{base_txt}: diferença de {_brl(abs(dif))} "
+                               f"({'PGDAS-D maior' if dif > 0 else 'Sistema maior'}). "
+                               "Confira receitas, anexos e ISS retido; se o sistema estiver certo, retifique.",
+                               "consultar_pgdas"))
     return itens
+
+
+def notas_exterior(db: Session, notas: list[NotaFiscal]) -> list[tuple[NotaFiscal, str]]:
+    """Notas cujo tomador é do exterior: pelo XML (NIF ou endereço no exterior) ou pelo
+    País do cadastro de Tomadores. Devolve (nota, país)."""
+    from ..models import Tomador
+    from ..services.nfse_parser import PAISES_BRASIL, tomador_exterior
+    docs = {n.tomador_doc for n in notas if n.tomador_doc}
+    paises = {t.documento: (t.pais or "") for t in db.scalars(select(Tomador).where(Tomador.documento.in_(docs)))} if docs else {}
+    res = []
+    for n in notas:
+        pais = tomador_exterior(n.xml) if n.xml else None
+        if pais is None:
+            cad = paises.get(n.tomador_doc or "", "")
+            if cad.strip().upper() not in PAISES_BRASIL:
+                pais = cad.strip()
+        if pais is not None:
+            res.append((n, pais))
+    return res

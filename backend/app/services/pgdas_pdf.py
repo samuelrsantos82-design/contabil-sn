@@ -54,3 +54,26 @@ def ler_texto(texto: str) -> dict:
 
 def ler_pdf(pdf: bytes) -> dict:
     return ler_texto(texto_pdf(pdf))
+
+
+_VALOR = re.compile(r"-?[\d.]+,\d{2}")
+
+
+def total_devido(texto: str) -> Decimal | None:
+    """Valor total do DAS na declaração do PGDAS-D: a última coluna (Total) da linha
+    "Total do Débito Exigível" do quadro "Total Geral da Empresa"."""
+    for rotulo in (r"Total\s*do\s*D[ée]bito\s*Exig[íi]vel", r"Total\s*do\s*D[ée]bito\s*Declarado",
+                   r"Valor\s*Total\s*do\s*D[ée]bito"):
+        ms = list(re.finditer(rotulo, texto, re.I))
+        if not ms:
+            continue
+        trecho = texto[ms[-1].end():ms[-1].end() + 600]
+        # a linha de valores do quadro: IRPJ, CSLL, COFINS, PIS, CPP, ICMS, IPI, ISS e Total
+        for linha in trecho.splitlines():
+            vals = _VALOR.findall(linha)
+            if len(vals) >= 2:
+                return _valor(vals[-1])
+        vals = _VALOR.findall(trecho)
+        if vals:
+            return _valor(vals[min(len(vals), 9) - 1])
+    return None
