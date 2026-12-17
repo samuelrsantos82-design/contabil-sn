@@ -158,3 +158,23 @@ def test_transmissao_e_das_pela_apuracao_alimentam_o_radar(client, fake):
     lin = client.get("/api/radar-pgdas?ano=2026&mes=10").json()["linhas"][0]
     assert lin["documentos"]["das"] and lin["numero_das"] == "07000000000000002"
     assert ("ultima" not in [c[0] for c in fake.chamadas])
+
+
+def test_grade_anual_uma_linha_por_empresa(client, fake):
+    """v0.14.0: Radar em grade (JAN a DEZ) com bolinha verde onde houve transmissão."""
+    login(client)
+    e1 = _empresa(client, "11.222.333/0001-81", "1", "Alfa LTDA")
+    r = client.post("/api/empresas", json={"competencia_inicio": "2026-06", "cnpj": "45.997.418/0001-53", "codigo": "2",
+                                           "razao_social": "Beta LTDA", "data_abertura": "2020-01-01"})
+    e2 = r.json()["id"]
+    client.post("/api/radar-pgdas/consultar", json={"empresas": [e1], "ano": 2026})
+    g = client.get("/api/radar-pgdas/grade?ano=2026").json()
+    assert [x["empresa_id"] for x in g["empresas"]] == [e1, e2]
+    alfa, beta = g["empresas"]
+    assert sorted(alfa["meses"]) == [f"{m:02d}" for m in range(1, 13)]
+    assert alfa["meses"]["10"]["transmitida"] is True and alfa["meses"]["10"]["numero_das"] == "07000000000000001"
+    assert alfa["meses"]["09"]["transmitida"] is False
+    # Competência início 06/2026: antes disso a empresa não era cliente
+    assert beta["meses"]["05"] is None and beta["meses"]["06"]["transmitida"] is False
+    # Beta só passou a ser cliente em 2026: não aparece em 2025
+    assert [x["empresa_id"] for x in client.get("/api/radar-pgdas/grade?ano=2025").json()["empresas"]] == [e1]

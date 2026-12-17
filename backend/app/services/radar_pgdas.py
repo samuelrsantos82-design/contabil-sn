@@ -5,15 +5,22 @@ Serviços do Integra Contador usados:
 - CONSULTIMADECREC14: PDFs do recibo e da declaração da última declaração do período;
 - CONSEXTRATO16: PDF do extrato da apuração, a partir do número do DAS;
 - GERARDAS12: PDF do DAS para pagamento.
+
+v0.14.0: todo DAS passa por emitir_das(). Cada GERARDAS12 cria um DAS novo na Receita
+(uma linha a mais no PGDAS-D/e-CAC), então o sistema reaproveita o PDF guardado enquanto
+ele vale, não deixa dois pedidos da mesma empresa e competência rodarem juntos e, se a
+Receita não responder (504), só pede de novo com confirmação.
 """
 import base64
 import re
+import threading
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DocumentoPgdas, RadarPgdas
+from ..models import Apuracao, DocumentoPgdas, RadarPgdas, utc
 
 TIPOS = {"recibo": "Recibo", "declaracao": "Declaração", "extrato": "Extrato", "das": "DAS"}
 BRASILIA = timezone(timedelta(hours=-3))
@@ -142,8 +149,14 @@ def guardar(db: Session, eid: int, comp: date, tipo: str, arquivo: tuple[bytes, 
 
 
 def registrar_transmissao(db: Session, eid: int, comp: date, resp: dict) -> datetime:
-    """Depois de transmitir pelo sistema: guarda data/hora, número, recibo e declaração."""
+    """Depois de transmitir pelo sistema: guarda data/hora, número, recibo e declaração.
+    O DAS e o extrato guardados eram da declaração anterior (retificadora muda os valores):
+    saem, para o próximo Gerar DAS trazer a guia certa."""
     d = _primeiro(dados_resposta(resp))
+    for tipo in ("das", "extrato"):
+        velho = documento(db, eid, comp, tipo)
+        if velho:
+            db.delete(velho)
     quando = data_hora(d.get("dataHoraTransmissao")) or datetime.now(timezone.utc)
     r = radar(db, eid, comp)
     r.transmitida_em = quando
@@ -175,3 +188,90 @@ def nome_arquivo(codigo: str | None, razao: str, tipo: str, comp: date) -> str:
     nome = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", nome)
     nome = re.sub(r"\s+", " ", nome).strip(" .")
     return nome[:150] + ".pdf"
+
+
+# ---- emissão do DAS sem duplicar (v0.14.0) ---------------------------------
+class ErroDas(RuntimeError):
+    """Erro ao emitir o DAS. pendente=True: pedido bloqueado porque a última tentativa
+    ficou sem resposta da Receita (precisa de confirmação para gerar outro)."""
+    def __init__(self, msg: str, pendente: bool = False, em_andamento: bool = False):
+        super().__init__(msg)
+        self.pendente = pendente
+        self.em_andamento = em_andamento
+
+
+_travas: dict[tuple[int, date], threading.Lock] = {}
+_travas_lock = threading.Lock()
+
+
+@contextmanager
+def trava_das(eid: int, comp: date):
+    """Um Gerar DAS por empresa e competência de cada vez (duplo clique, duas abas,
+    Apuração e Radar ao mesmo tempo). O segundo pedido recebe erro em vez de emitir outro DAS."""
+    with _travas_lock:
+        t = _travas.setdefault((eid, comp), threading.Lock())
+    if not t.acquire(blocking=False):
+        raise ErroDas(f"Já há um Gerar DAS de {comp:%m/%Y} em andamento para esta empresa. "
+                      "Aguarde terminar: pedir de novo geraria outro DAS na Receita.", em_andamento=True)
+    try:
+        yield
+    finally:
+        t.release()
+
+
+def das_desatualizado(doc: DocumentoPgdas, comp: date, hoje: date | None = None) -> bool:
+    """O DAS guardado foi gerado até o vencimento, que já passou: os valores mudaram
+    (multa e juros), então é preciso gerar de novo."""
+    from ..routers.esteira import vencimento_das
+    hoje = hoje or date.today()
+    venc = vencimento_das(comp)
+    return utc(doc.obtido_em).astimezone(BRASILIA).date() <= venc < hoje
+
+
+def das_guardado_valido(db: Session, eid: int, comp: date) -> DocumentoPgdas | None:
+    doc = documento(db, eid, comp, "das")
+    return doc if doc and not das_desatualizado(doc, comp) else None
+
+
+def emitir_das(db: Session, cliente, cnpj: str, eid: int, comp: date, novo: bool = False,
+               confirmar_pendente: bool = False) -> tuple[DocumentoPgdas, bool]:
+    """O DAS da competência: o guardado (se ainda vale) ou um novo pelo GERARDAS12.
+
+    cliente: o ClienteIntegra ou uma função que o cria (só chamada se precisar emitir).
+    novo: força um DAS novo mesmo havendo um guardado válido.
+    confirmar_pendente: o usuário confirmou gerar outro DAS depois de uma tentativa sem resposta.
+    Devolve (documento, reaproveitado). Faz commit."""
+    from .integra_contador import ErroIntegra
+    with trava_das(eid, comp):
+        db.expire_all()  # o que outro pedido gravou enquanto este esperava
+        if not novo:
+            doc = das_guardado_valido(db, eid, comp)
+            if doc:
+                return doc, True
+        r = radar(db, eid, comp, criar=False)
+        if r and r.das_pendente_em and not confirmar_pendente:
+            quando = utc(r.das_pendente_em).astimezone(BRASILIA)
+            raise ErroDas(f"A última tentativa de gerar o DAS de {comp:%m/%Y} ({quando:%d/%m/%Y %H:%M}) ficou sem "
+                          "resposta da Receita e o DAS PODE ter sido gerado lá. Confira no PGDAS-D (ou em Radar "
+                          "PGDAS > Consultar na Receita) antes de gerar outro, para não ficar com dois.", pendente=True)
+        cli = cliente() if callable(cliente) else cliente
+        pa = int(comp.strftime("%Y%m"))
+        try:
+            resp = cli.gerar_das(cnpj, pa)
+        except ErroIntegra as ex:
+            db.rollback()
+            if ex.indeterminado:
+                radar(db, eid, comp).das_pendente_em = datetime.now(timezone.utc)
+                db.commit()
+            raise
+        doc = registrar_das(db, eid, comp, resp)
+        if not doc:
+            db.rollback()
+            raise ErroDas(f"O PGDAS-D não devolveu o PDF do DAS de {comp:%m/%Y}.")
+        radar(db, eid, comp).das_pendente_em = None
+        a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == eid, Apuracao.competencia == comp))
+        if a:
+            a.das_gerado_em = datetime.now(timezone.utc)
+            a.erro_etapa = a.erro_msg = None
+        db.commit()
+        return doc, False
