@@ -68,7 +68,7 @@ def _registrar(servico, cnpj="45997418000153", ok=True, status=200, demo=False, 
 
 def test_resumo_por_empresa_servico_e_valor(client):
     login(client)
-    r = client.post("/api/empresas", json={"cnpj": "45997418000153", "codigo": "7", "razao_social": "ALFA LTDA", "data_abertura": "2020-01-01", "anexo_padrao": "III"})
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45997418000153", "codigo": "7", "razao_social": "ALFA LTDA", "data_abertura": "2020-01-01", "anexo_padrao": "III"})
     assert r.status_code in (200, 201), r.text
     dez = datetime(2026, 12, 10, 15, tzinfo=timezone.utc)
     for _ in range(3):
@@ -114,7 +114,7 @@ def test_chamada_real_pela_apuracao_fica_registrada(client, monkeypatch):
     from app import db as dbm
     from app.routers.apuracao import cliente_integra
     login(client)
-    client.post("/api/empresas", json={"cnpj": "45997418000153", "codigo": "1", "razao_social": "ALFA LTDA", "data_abertura": "2020-01-01", "anexo_padrao": "III"})
+    client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "45997418000153", "codigo": "1", "razao_social": "ALFA LTDA", "data_abertura": "2020-01-01", "anexo_padrao": "III"})
     client.put("/api/sistema/integra-contador", json={"cnpj_contratante": "11222333000181", "modo_teste": True})
     monkeypatch.setattr(ClienteIntegra, "_chamar", lambda self, *a: {"dados": {}})
     dbm.get_engine()

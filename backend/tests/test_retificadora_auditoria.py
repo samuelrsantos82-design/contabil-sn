@@ -38,7 +38,7 @@ def fake(monkeypatch):
 
 
 def _empresa_com_nota(client, xml=None):
-    eid = client.post("/api/empresas", json={"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+    eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
                                              "data_abertura": "2020-01-01", "anexo_padrao": "IV"}).json()["id"]
     xml = xml or nfse(comp="2026-10", valor="1000.00")
     assert client.post(f"/api/empresas/{eid}/importar-xml",

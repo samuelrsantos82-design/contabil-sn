@@ -22,7 +22,7 @@ type Form = {
   data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; ativa: boolean;
   cnaes: CnaeEmpresa[] | null;
   logradouro: string; numero: string; complemento: string; bairro: string; cep: string; contador_id: number | null;
-  telefone: string; email: string; natureza_juridica: string; cliente_desde: string;
+  telefone: string; email: string; natureza_juridica: string; competencia_inicio: string;
   capital: number; socios: SocioForm[]; observacao: string;
 };
 type Aba = "empresa" | "atividades" | "quadro" | "observacao";
@@ -71,7 +71,7 @@ function formDe(e?: Empresa): Form {
     fator_r: e?.fator_r ?? false, anexo_manual: e?.anexo_manual ?? false, ativa: e?.ativa ?? true, cnaes: null,
     logradouro: e?.logradouro ?? "", numero: e?.numero ?? "", complemento: e?.complemento ?? "", bairro: e?.bairro ?? "",
     cep: fmtCep(e?.cep ?? ""), contador_id: e?.contador_id ?? null,
-    telefone: e?.telefone ?? "", email: e?.email ?? "", natureza_juridica: e?.natureza_juridica ?? "", cliente_desde: e?.cliente_desde ?? "",
+    telefone: e?.telefone ?? "", email: e?.email ?? "", natureza_juridica: e?.natureza_juridica ?? "", competencia_inicio: e?.competencia_inicio ?? "",
     capital: Number(e?.capital_social || 0), socios: (e?.socios ?? []).map(socioDe), observacao: e?.observacao ?? "",
   };
 }
@@ -112,7 +112,9 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
 
   const cnaes = form.cnaes ?? empresa?.cnaes ?? [];
   const erros = useMemo(() => errosQuadro(form), [form]);
-  const erroEmpresa = !form.razao_social.trim() || !form.cnpj.trim() || (!!form.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email));
+  // Competência início é obrigatória ao cadastrar empresa nova
+  const faltaCompInicio = !empresa && !/^\d{4}-\d{2}$/.test(form.competencia_inicio);
+  const erroEmpresa = !form.razao_social.trim() || !form.cnpj.trim() || (!!form.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email)) || faltaCompInicio;
 
   const consultar = async () => {
     setConsultando(true);
@@ -139,7 +141,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
 
   const salvar = async () => {
     setTentouSalvar(true);
-    if (erroEmpresa) { setAba("empresa"); avisar("erro", "Confira CNPJ, razão social e e-mail na aba Empresa"); return; }
+    if (erroEmpresa) { setAba("empresa"); avisar("erro", faltaCompInicio ? "Informe a Competência início (mês/ano) na aba Empresa" : "Confira CNPJ, razão social e e-mail na aba Empresa"); return; }
     if (erros.length) { setAba("quadro"); avisar("erro", erros[0]); return; }
     setSalvando(true);
     const nulo = (v: string) => v.trim() || null;
@@ -151,7 +153,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
         cnaes: form.cnaes ?? undefined, cep: form.cep.replace(/\D/g, "") || null, logradouro: nulo(form.logradouro),
         numero: nulo(form.numero), complemento: nulo(form.complemento), bairro: nulo(form.bairro), contador_id: form.contador_id,
         telefone: nulo(form.telefone), email: nulo(form.email), natureza_juridica: nulo(form.natureza_juridica),
-        cliente_desde: form.cliente_desde || null, capital_social: form.capital ? form.capital.toFixed(2) : null,
+        competencia_inicio: form.competencia_inicio || null, capital_social: form.capital ? form.capital.toFixed(2) : null,
         observacao: nulo(form.observacao),
         socios: form.socios.map((s) => ({ cpf: s.cpf.replace(/\D/g, "") || null, nome: s.nome, qualificacao: nulo(s.qualificacao),
           responsavel_legal: s.responsavel_legal, valor_cotas: s.cotas.toFixed(2),
@@ -315,7 +317,10 @@ function AbaEmpresa({ form, set, consultar, consultando, contadores, novo, tento
               {contadores.map((c) => <option key={c.id} value={c.id}>{c.codigo ? `${c.codigo} · ` : ""}{c.nome}{c.crc ? ` (CRC ${c.crc})` : ""}</option>)}
             </select>
           </Campo></div>
-          <div className="col-span-2"><Campo rotulo="Cliente desde"><input type="date" className="input" value={form.cliente_desde} onChange={(e) => set({ cliente_desde: e.target.value })} /></Campo></div>
+          <div className="col-span-2"><Campo rotulo={novo ? "Competência início *" : "Competência início"}
+            dica={form.competencia_inicio ? "A empresa só aparece nas telas a partir deste mês" : novo ? "Obrigatório: mês/ano em que passou a ser cliente" : "Vazio: aparece em todas as competências"}>
+            <input type="month" className={"input" + invalido(novo && !/^\d{4}-\d{2}$/.test(form.competencia_inicio))} value={form.competencia_inicio}
+              onChange={(e) => set({ competencia_inicio: e.target.value })} title="Mês/ano em que a empresa passou a ser cliente" /></Campo></div>
           <div className="col-span-1"><Campo rotulo="Situação">
             <select className="input" value={form.ativa ? "1" : "0"} onChange={(e) => set({ ativa: e.target.value === "1" })}>
               <option value="1">Ativo</option><option value="0">Inativo</option>

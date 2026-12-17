@@ -33,8 +33,12 @@ def init_db():
     engine = get_engine()
     tinha_socios = inspect(engine).has_table("empresa_socios")
     tinha_tomadores = inspect(engine).has_table("tomadores")
+    tinha_comp_inicio = inspect(engine).has_table("empresas") and any(
+        c["name"] == "competencia_inicio" for c in inspect(engine).get_columns("empresas"))
     Base.metadata.create_all(engine)
     _adicionar_colunas_novas(engine)
+    if not tinha_comp_inicio:
+        _migrar_cliente_desde(engine)
     if not tinha_socios:
         _migrar_responsavel_para_socios(engine)
     _preparar_tomadores(engine, importar_notas=not tinha_tomadores)
@@ -74,6 +78,25 @@ def _adicionar_colunas_novas(engine):
                     v = col.default.arg
                     padrao = f" DEFAULT {int(v) if isinstance(v, bool) else repr(v)}"
                 conn.execute(text(f'ALTER TABLE {tabela.name} ADD COLUMN {col.name} {tipo}{padrao}'))
+
+
+def _migrar_cliente_desde(engine):
+    """v0.12.0: "Cliente desde" (data) vira "Competência início" (mês/ano).
+    Roda uma vez, quando a coluna nova é criada, e guarda o dia 1º do mês."""
+    from datetime import date
+
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        linhas = conn.execute(text(
+            "SELECT id, cliente_desde FROM empresas WHERE cliente_desde IS NOT NULL")).all()
+        for eid, valor in linhas:
+            try:
+                d = valor if isinstance(valor, date) else date.fromisoformat(str(valor)[:10])
+            except ValueError:
+                continue
+            conn.execute(text("UPDATE empresas SET competencia_inicio = :c WHERE id = :i"),
+                         {"c": date(d.year, d.month, 1).isoformat(), "i": eid})
 
 
 def _migrar_responsavel_para_socios(engine):

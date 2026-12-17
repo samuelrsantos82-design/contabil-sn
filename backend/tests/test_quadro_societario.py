@@ -7,7 +7,7 @@ from tests.test_api import login
 
 PF = {"cep": "01310-100", "uf": "SP", "pais": "Brasil", "data_nascimento": "1980-05-20", "estado_civil": "Casado(a)",
       "raca_cor": "Parda", "grau_instrucao": "Ensino Superior completo"}
-BASE = {"cnpj": "11.222.333/0001-81", "razao_social": "Prestadora", "municipio": "SAO PAULO", "uf": "SP"}
+BASE = {"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora", "municipio": "SAO PAULO", "uf": "SP"}
 
 
 def _post(client, **extra):
@@ -33,11 +33,11 @@ def test_campos_novos_e_quadro(client):
     socios = [{**PF, "cpf": "529.982.247-25", "nome": "Joao", "responsavel_legal": False, "valor_cotas": 4000,
                "logradouro": "Avenida Paulista", "numero": "1000", "municipio": "São Paulo"},
               {**PF, "nome": "Maria", "responsavel_legal": True, "valor_cotas": 6000}]
-    r = _post(client, telefone="(11) 2395-8400", email="a@b.com", natureza_juridica="LTDA", cliente_desde="2024-03-01",
+    r = _post(client, telefone="(11) 2395-8400", email="a@b.com", natureza_juridica="LTDA", competencia_inicio="2024-03",
               ativa=False, capital_social=10000, observacao="Cliente indicado", socios=socios)
     assert r.status_code == 200, r.text
     e = r.json()
-    assert e["telefone"] == "(11) 2395-8400" and e["cliente_desde"] == "2024-03-01" and e["ativa"] is False
+    assert e["telefone"] == "(11) 2395-8400" and e["competencia_inicio"] == "2024-03" and e["ativa"] is False
     assert e["observacao"] == "Cliente indicado" and float(e["capital_social"]) == 10000
     assert [s["nome"] for s in e["socios"]] == ["Joao", "Maria"] and e["socios"][0]["cpf"] == "52998224725"
     assert e["socios"][0]["cep"] == "01310100" and e["socios"][0]["data_nascimento"] == "1980-05-20"
@@ -106,7 +106,7 @@ def test_migracao_responsavel_vira_socio(tmp_path, monkeypatch):
     assert con.execute("SELECT empresa_id, nome, responsavel_legal FROM empresa_socios").fetchall() == [(1, "MARIA SILVA", 1)]
     assert con.execute("SELECT responsavel_legal FROM empresas WHERE id=1").fetchone() == ("MARIA SILVA",)
     cols = {r[1] for r in con.execute("PRAGMA table_info(empresas)")}
-    assert {"telefone", "email", "natureza_juridica", "cliente_desde", "capital_social", "observacao"} <= cols
+    assert {"telefone", "email", "natureza_juridica", "cliente_desde", "competencia_inicio", "capital_social", "observacao"} <= cols
     db.reset_engine()
     get_settings.cache_clear()
 

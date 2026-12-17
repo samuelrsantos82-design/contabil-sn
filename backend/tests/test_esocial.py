@@ -67,7 +67,7 @@ def test_bloqueio_dias_1_a_7():
 
 def test_importar_planilha_folha(client):
     login(client)
-    a = client.post("/api/empresas", json={"cnpj": "11222333000181", "razao_social": "A", "codigo": "184"}).json()["id"]
+    a = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "A", "codigo": "184"}).json()["id"]
     wb = Workbook()
     ws = wb.active
     ws.append(["Código", "Valor da folha"])

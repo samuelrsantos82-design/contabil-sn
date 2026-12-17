@@ -61,7 +61,7 @@ def fake(monkeypatch):
 
 
 def _empresa(client, cnpj, codigo, nome, anexo="III"):
-    r = client.post("/api/empresas", json={"cnpj": cnpj, "codigo": codigo, "razao_social": nome,
+    r = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": cnpj, "codigo": codigo, "razao_social": nome,
                                            "data_abertura": "2020-01-01", "anexo_padrao": anexo})
     assert r.status_code in (200, 201), r.text
     return r.json()["id"]

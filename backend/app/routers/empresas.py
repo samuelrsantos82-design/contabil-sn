@@ -202,7 +202,8 @@ class DadosEmpresa(BaseModel):
     telefone: str | None = None
     email: str | None = None
     natureza_juridica: str | None = None
-    cliente_desde: date | None = None
+    # Mês/ano ("2024-03"); aceita também uma data completa e guarda o dia 1º
+    competencia_inicio: date | None = None
     capital_social: Decimal | None = None
     observacao: str | None = None
     # CNAEs vindos da consulta do CNPJ: [{codigo, descricao, principal}]
@@ -222,6 +223,21 @@ class DadosEmpresa(BaseModel):
     @classmethod
     def _v_cnpj(cls, v):
         return _cnpj(v)
+
+    @field_validator("competencia_inicio", mode="before")
+    @classmethod
+    def _v_comp_inicio(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, date):
+            return date(v.year, v.month, 1)
+        m = re.fullmatch(r"(\d{4})-(\d{2})(?:-\d{2})?", str(v).strip()) or re.fullmatch(r"(\d{2})/(\d{4})", str(v).strip())
+        if not m:
+            raise ValueError("Competência início inválida: use mês/ano")
+        ano, mes = (m.group(1), m.group(2)) if len(m.group(1)) == 4 else (m.group(2), m.group(1))
+        if not 1 <= int(mes) <= 12 or int(ano) < 1900:
+            raise ValueError("Competência início inválida: use mês/ano")
+        return date(int(ano), int(mes), 1)
 
     @field_validator("anexo_padrao")
     @classmethod
@@ -259,7 +275,8 @@ def publico(e: Empresa, db: Session | None = None):
                                     "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "certificado_id",
                                     "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
                                     "responsavel_legal", "contador_id", "telefone", "email", "natureza_juridica",
-                                    "cliente_desde", "capital_social", "observacao")}
+                                    "capital_social", "observacao")}
+    d["competencia_inicio"] = e.competencia_inicio.strftime("%Y-%m") if e.competencia_inicio else None
     d["socios"] = [{"id": s.id, **{c: getattr(s, c) for c in Socio.model_fields}} for s in e.socios]
     d["endereco_completo"] = endereco_completo(e)
     d["contador"] = {"id": e.contador.id, "nome": e.contador.nome, "crc": e.contador.crc} if e.contador else None
@@ -347,6 +364,8 @@ def consultar_cep(cep: str):
 
 @router.post("")
 def criar(dados: DadosEmpresa, db: Session = Depends(get_db)):
+    if not dados.competencia_inicio:
+        raise HTTPException(400, "Informe a Competência início (mês/ano em que a empresa passou a ser cliente)")
     if db.scalar(select(Empresa).where(Empresa.cnpj == dados.cnpj)):
         raise HTTPException(400, "Empresa já cadastrada")
     e = Empresa(cnpj=dados.cnpj, razao_social=dados.razao_social)
@@ -376,7 +395,8 @@ def exportar_excel(db: Session = Depends(get_db)):
 
 @router.post("/excel/importar")
 async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(get_db)):
-    """Cada linha precisa só de Código e CNPJ. Os demais dados vêm do OpenCNPJ."""
+    """Cada linha precisa de Código e CNPJ, e as empresas novas também da Competência início.
+    Os demais dados vêm do OpenCNPJ."""
     conteudo = await arquivo.read()
     try:
         linhas = planilhas.ler_importacao(conteudo)
@@ -393,8 +413,16 @@ async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(
             if not cnpj_valido(lin["cnpj"]):
                 resultado.append({**item, "status": "erro", "mensagem": "CNPJ inválido"})
                 continue
+            comp = lin.get("competencia_inicio")
+            if isinstance(comp, str):
+                resultado.append({**item, "status": "erro", "mensagem": comp})
+                continue
             e = db.scalar(select(Empresa).where(Empresa.cnpj == lin["cnpj"]))
             nova = e is None
+            if nova and comp is None:
+                resultado.append({**item, "status": "erro",
+                                  "mensagem": "Informe a Competência início (mês/ano) para cadastrar a empresa"})
+                continue
             try:
                 d = opencnpj.consultar(lin["cnpj"], cliente=http)
             except opencnpj.ErroConsulta as ex:
@@ -403,6 +431,8 @@ async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(
                     db.add(e)
                 if lin["codigo"]:
                     e.codigo = lin["codigo"]
+                if comp:
+                    e.competencia_inicio = comp
                 db.commit()
                 resultado.append({**item, "status": "pendente", "mensagem": str(ex), "empresa_id": e.id})
                 continue
@@ -411,6 +441,8 @@ async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(
                 db.add(e)
             if lin["codigo"]:
                 e.codigo = lin["codigo"]
+            if comp:
+                e.competencia_inicio = comp
             if not e.contador_id and (c := contador_padrao(db)):
                 e.contador_id = c.id
             preencher_empresa(db, e, d)

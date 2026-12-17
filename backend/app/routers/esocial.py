@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import ConfigIntegra, Empresa, ReceitaHistorica, utc
+from ..models import ConfigIntegra, Empresa, ReceitaHistorica, na_competencia, utc
 from ..security import decifra, usuario_atual
 from ..services import configuracoes, planilhas
 from ..services.certificados import contexto_ssl, pem_chave_e_cert
@@ -35,7 +35,7 @@ def listar(competencia: str, db: Session = Depends(get_db)):
     comp = _comp(competencia)
     hist = {r.empresa_id: r for r in db.scalars(select(ReceitaHistorica).where(ReceitaHistorica.competencia == comp))}
     saida = []
-    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.razao_social)):
+    for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.razao_social)):
         h = hist.get(e.id)
         tem = bool(h and h.tem_folha)
         saida.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
@@ -64,8 +64,8 @@ def salvar(eid: int, competencia: str, dados: Valor, db: Session = Depends(get_d
 
 @router.get("/planilha")
 def planilha(competencia: str, db: Session = Depends(get_db)):
-    _comp(competencia)
-    emp = list(db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.codigo, Empresa.razao_social)))
+    comp = _comp(competencia)
+    emp = list(db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.codigo, Empresa.razao_social)))
     return Response(planilhas.modelo_folha(emp, competencia),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="folha_{competencia}.xlsx"'})
