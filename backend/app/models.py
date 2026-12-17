@@ -69,7 +69,14 @@ class Empresa(Base):
     complemento: Mapped[str | None] = mapped_column(String(200))
     bairro: Mapped[str | None] = mapped_column(String(120))
     cep: Mapped[str | None] = mapped_column(String(8))
+    # Nome do responsável legal (espelha o sócio marcado como responsável no Quadro Societário)
     responsavel_legal: Mapped[str | None] = mapped_column(String(160))
+    telefone: Mapped[str | None] = mapped_column(String(60))
+    email: Mapped[str | None] = mapped_column(String(160))
+    natureza_juridica: Mapped[str | None] = mapped_column(String(160))
+    cliente_desde: Mapped[date | None] = mapped_column(Date)
+    capital_social: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    observacao: Mapped[str | None] = mapped_column(Text)
     contador_id: Mapped[int | None] = mapped_column(ForeignKey("contadores.id", ondelete="SET NULL"))
     data_abertura: Mapped[date | None] = mapped_column(Date)
     # Anexo padrão para as receitas de serviço (I a V)
@@ -93,6 +100,8 @@ class Empresa(Base):
     contador: Mapped[Contador | None] = relationship()
     cnaes: Mapped[list["EmpresaCnae"]] = relationship(
         cascade="all, delete-orphan", order_by="(EmpresaCnae.principal.desc(), EmpresaCnae.codigo)")
+    socios: Mapped[list["EmpresaSocio"]] = relationship(
+        cascade="all, delete-orphan", order_by="EmpresaSocio.ordem")
 
 
 class Cnae(Base):
@@ -118,6 +127,19 @@ class EmpresaCnae(Base):
     codigo: Mapped[str] = mapped_column(String(7))
     descricao: Mapped[str | None] = mapped_column(String(400))
     principal: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EmpresaSocio(Base):
+    """Quadro societário: sócios, valor das cotas e quem é o responsável legal."""
+    __tablename__ = "empresa_socios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    ordem: Mapped[int] = mapped_column(Integer, default=0)
+    cpf: Mapped[str | None] = mapped_column(String(11))
+    nome: Mapped[str] = mapped_column(String(200))
+    qualificacao: Mapped[str | None] = mapped_column(String(120))
+    responsavel_legal: Mapped[bool] = mapped_column(Boolean, default=False)
+    valor_cotas: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
 
 
 class Configuracao(Base):

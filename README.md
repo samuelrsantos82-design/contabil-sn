@@ -9,7 +9,12 @@ Sistema para escritórios contábeis que atendem empresas do **Simples Nacional*
   - **Fechar/abrir apuração** (congela valores e notas), ciência obrigatória da quebra de sequência antes de transmitir, **Relatório de conferência** em Excel (tributação nota a nota) e impressão do painel.
   - **Faturamento 12 M**: declaração de faturamento dos últimos 12 meses em PDF (RBT12), com dados da empresa, local e data, e assinaturas do representante legal e do contador.
   - **Apuração em lote** (Todas as empresas): filtros por situação, seleção de empresas e operação em lote (calcular e salvar, fechar, abrir).
-- **Empresas**: cadastro com Código e CNPJ; razão social, início de atividades, endereço completo (logradouro, número, complemento, bairro e CEP), responsável legal e CNAEs são preenchidos pela base pública da Receita ([OpenCNPJ](https://opencnpj.org)). Importação e exportação em Excel (a importação exige só Código e CNPJ). Cada empresa tem um contador responsável; se houver só um cadastrado, ele vem por padrão.
+- **Empresas**: cadastro em abas, com Código e CNPJ como chave e o botão Buscar preenchendo tudo pela base pública da Receita ([OpenCNPJ](https://opencnpj.org)).
+  - **Empresa**: razão social, nome fantasia, natureza jurídica, início das atividades, endereço completo, telefone, e-mail, contador responsável (se houver só um cadastrado, ele vem por padrão), cliente desde e situação (Ativo/Inativo).
+  - **Atividades**: CNAEs com Fator R e anexo, e o anexo padrão automático (segue o CNAE principal, a menos que seja fixado à mão).
+  - **Quadro Societário**: capital social total e sócios (CPF, nome, responsável legal, valor das cotas e participação % calculada). Só pode haver um responsável legal, e a soma das cotas tem de fechar com o capital social. O responsável legal é quem assina a declaração de faturamento.
+  - **Observação**: texto livre.
+  - Importação e exportação em Excel (a importação exige só Código e CNPJ).
 - **Contadores**: cadastro com código, nome, CPF e CRC, usado nas declarações.
 - **CNAE**: base oficial de subclasses do IBGE com a classificação para o Simples (permitido, vedado ou ambíguo; anexo; Fator R). O botão **Analista** sugere a classificação com IA (Google Gemini, cota gratuita) e tudo pode ser alterado à mão. O anexo padrão de cada empresa segue o CNAE principal, a menos que seja fixado manualmente.
 - **Central de alertas**: avisos antecipados por competência, com gravidade (crítico, atenção, informativo): DAS perto do vencimento sem guia, RBT12 perto ou acima do sublimite e do limite, Fator R perto de 28%, folha não informada, CNAE impeditivo ou ambíguo, quebra de sequência de NFS-e, certificado vencido ou vencendo, erro na busca de notas e variação da alíquota efetiva.
