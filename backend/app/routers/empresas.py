@@ -53,6 +53,13 @@ class DadosEmpresa(BaseModel):
     fator_r: bool = False
     anexo_manual: bool = False
     ativa: bool = True
+    logradouro: str | None = None
+    numero: str | None = None
+    complemento: str | None = None
+    bairro: str | None = None
+    cep: str | None = None
+    responsavel_legal: str | None = None
+    contador_id: int | None = None
     # CNAEs vindos da consulta do CNPJ: [{codigo, descricao, principal}]
     cnaes: list[dict] | None = None
 
@@ -69,6 +76,22 @@ class DadosEmpresa(BaseModel):
         return v
 
 
+def endereco_completo(e) -> str:
+    """Logradouro, número - complemento - bairro - município/UF - CEP."""
+    cep = re.sub(r"\D", "", e.cep or "")
+    partes = [", ".join(x for x in [e.logradouro, e.numero] if x)]
+    partes += [e.complemento, e.bairro, "/".join(x for x in [e.municipio, e.uf] if x),
+               f"CEP {cep[:5]}-{cep[5:]}" if len(cep) == 8 else None]
+    return " - ".join(p for p in partes if p)
+
+
+def contador_padrao(db: Session):
+    """Se só existe um contador cadastrado, ele é o padrão."""
+    from ..models import Contador
+    lista = list(db.scalars(select(Contador).limit(2)))
+    return lista[0] if len(lista) == 1 else None
+
+
 def _classif(db: Session, codigo: str):
     cl = db.get(Cnae, codigo)
     if not cl:
@@ -79,7 +102,10 @@ def _classif(db: Session, codigo: str):
 def publico(e: Empresa, db: Session | None = None):
     d = {c: getattr(e, c) for c in ("id", "codigo", "cnpj", "razao_social", "nome_fantasia", "municipio", "uf",
                                     "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "certificado_id",
-                                    "ultimo_nsu", "ativa")}
+                                    "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
+                                    "responsavel_legal", "contador_id")}
+    d["endereco_completo"] = endereco_completo(e)
+    d["contador"] = {"id": e.contador.id, "nome": e.contador.nome, "crc": e.contador.crc} if e.contador else None
     d["ultima_importacao"] = utc(e.ultima_importacao)
     d["dados_cnpj_em"] = utc(e.dados_cnpj_em)
     if e.certificado:
@@ -134,6 +160,8 @@ def consultar_cnpj(cnpj: str, db: Session = Depends(get_db)):
         "cnpj": d.cnpj, "razao_social": d.razao_social, "nome_fantasia": d.nome_fantasia,
         "data_abertura": d.data_inicio, "municipio": d.municipio, "uf": d.uf, "situacao": d.situacao,
         "opcao_simples": d.opcao_simples,
+        "logradouro": d.logradouro, "numero": d.numero, "complemento": d.complemento, "bairro": d.bairro, "cep": d.cep,
+        "responsavel_legal": d.responsavel_legal, "socios": d.socios,
         "cnaes": [{"codigo": c, "formatado": formatar(c), "descricao": desc or (db.get(Cnae, c).descricao if db.get(Cnae, c) else None),
                    "principal": p, **_classif(db, c)} for c, desc, p in d.cnaes],
     }
@@ -146,6 +174,8 @@ def criar(dados: DadosEmpresa, db: Session = Depends(get_db)):
     e = Empresa(cnpj=dados.cnpj, razao_social=dados.razao_social)
     db.add(e)
     _aplicar_dados(db, e, dados)
+    if not e.contador_id and (c := contador_padrao(db)):
+        e.contador_id = c.id
     db.commit()
     return publico(e, db)
 
@@ -203,6 +233,8 @@ async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(
                 db.add(e)
             if lin["codigo"]:
                 e.codigo = lin["codigo"]
+            if not e.contador_id and (c := contador_padrao(db)):
+                e.contador_id = c.id
             preencher_empresa(db, e, d)
             db.commit()
             resultado.append({**item, "status": "criada" if nova else "atualizada", "razao_social": e.razao_social,

@@ -43,6 +43,17 @@ class Certificado(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
+class Contador(Base):
+    """Contador responsável (assina declarações)."""
+    __tablename__ = "contadores"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str | None] = mapped_column(String(20))
+    nome: Mapped[str] = mapped_column(String(160))
+    cpf: Mapped[str | None] = mapped_column(String(11))
+    crc: Mapped[str | None] = mapped_column(String(30))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
 class Empresa(Base):
     __tablename__ = "empresas"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -52,6 +63,14 @@ class Empresa(Base):
     nome_fantasia: Mapped[str | None] = mapped_column(String(200))
     municipio: Mapped[str | None] = mapped_column(String(120))
     uf: Mapped[str | None] = mapped_column(String(2))
+    # Endereço completo (vem da consulta do CNPJ e pode ser editado)
+    logradouro: Mapped[str | None] = mapped_column(String(200))
+    numero: Mapped[str | None] = mapped_column(String(20))
+    complemento: Mapped[str | None] = mapped_column(String(200))
+    bairro: Mapped[str | None] = mapped_column(String(120))
+    cep: Mapped[str | None] = mapped_column(String(8))
+    responsavel_legal: Mapped[str | None] = mapped_column(String(160))
+    contador_id: Mapped[int | None] = mapped_column(ForeignKey("contadores.id", ondelete="SET NULL"))
     data_abertura: Mapped[date | None] = mapped_column(Date)
     # Anexo padrão para as receitas de serviço (I a V)
     anexo_padrao: Mapped[str] = mapped_column(String(3), default="III")
@@ -71,6 +90,7 @@ class Empresa(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
     certificado: Mapped[Certificado | None] = relationship()
+    contador: Mapped[Contador | None] = relationship()
     cnaes: Mapped[list["EmpresaCnae"]] = relationship(
         cascade="all, delete-orphan", order_by="(EmpresaCnae.principal.desc(), EmpresaCnae.codigo)")
 

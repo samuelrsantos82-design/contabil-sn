@@ -49,6 +49,10 @@ def preencher_empresa(db: Session, e: Empresa, d: DadosCnpj) -> None:
     e.data_abertura = d.data_inicio or e.data_abertura
     e.municipio = d.municipio or e.municipio
     e.uf = d.uf or e.uf
+    for campo in ("logradouro", "numero", "complemento", "bairro", "cep"):
+        setattr(e, campo, getattr(d, campo, None) or getattr(e, campo))
+    if not e.responsavel_legal and getattr(d, "responsavel_legal", None):
+        e.responsavel_legal = d.responsavel_legal
     e.dados_cnpj_em = datetime.now(timezone.utc)
     if d.cnaes:
         e.cnaes.clear()

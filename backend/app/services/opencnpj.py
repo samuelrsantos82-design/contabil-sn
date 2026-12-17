@@ -29,6 +29,33 @@ class DadosCnpj:
     opcao_simples: str | None = None
     # (codigo 7 dígitos, descricao, principal)
     cnaes: list[tuple[str, str | None, bool]] = field(default_factory=list)
+    logradouro: str | None = None
+    numero: str | None = None
+    complemento: str | None = None
+    bairro: str | None = None
+    cep: str | None = None
+    responsavel_legal: str | None = None
+    socios: list[dict] = field(default_factory=list)  # [{nome, qualificacao}]
+
+
+# Qualificações que representam a empresa, da mais provável para a menos
+QUALIFICACOES_REPRESENTANTE = ["administrador", "titular", "presidente", "diretor", "socio-gerente", "sócio-gerente"]
+
+
+def _representante(socios: list[dict]) -> str | None:
+    for chave in QUALIFICACOES_REPRESENTANTE:
+        for s in socios:
+            if chave in (s.get("qualificacao") or "").lower():
+                return s["nome"]
+    pf = [s for s in socios if "jurídica" not in (s.get("tipo") or "").lower()]
+    return (pf or socios)[0]["nome"] if socios else None
+
+
+def _logradouro(js: dict) -> str | None:
+    tipo, nome = _texto(js.get("tipo_logradouro")), _texto(js.get("logradouro"))
+    if not nome:
+        return None
+    return f"{tipo} {nome}" if tipo and not nome.upper().startswith(tipo.upper()) else nome
 
 
 def so_digitos(v) -> str:
@@ -88,6 +115,12 @@ def interpretar(js: dict, cnpj: str) -> DadosCnpj:
         c = _cnae(item)
         if c and c[0] not in cnaes:
             cnaes[c[0]] = (c[1], False)
+    socios = []
+    for q in js.get("QSA") or js.get("qsa") or js.get("socios") or []:
+        if isinstance(q, dict) and _texto(q.get("nome_socio") or q.get("nome")):
+            socios.append({"nome": _texto(q.get("nome_socio") or q.get("nome")),
+                           "qualificacao": _texto(q.get("qualificacao_socio") or q.get("qualificacao")),
+                           "tipo": _texto(q.get("identificador_socio"))})
     razao = _texto(js.get("razao_social") or js.get("nome"))
     if not razao:
         raise ErroConsulta("Resposta sem razão social")
@@ -101,6 +134,13 @@ def interpretar(js: dict, cnpj: str) -> DadosCnpj:
         situacao=_texto(js.get("situacao_cadastral")),
         opcao_simples=_texto(js.get("opcao_simples")),
         cnaes=[(c, d, pr) for c, (d, pr) in cnaes.items()],
+        logradouro=_logradouro(js),
+        numero=_texto(js.get("numero")),
+        complemento=" ".join((_texto(js.get("complemento")) or "").split()) or None,
+        bairro=_texto(js.get("bairro")),
+        cep=so_digitos(js.get("cep")) or None,
+        responsavel_legal=_representante(socios),
+        socios=[{"nome": x["nome"], "qualificacao": x["qualificacao"]} for x in socios],
     )
 
 

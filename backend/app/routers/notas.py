@@ -152,7 +152,8 @@ def _publica(n: NotaFiscal):
     return {c: getattr(n, c) for c in ("id", "chave_acesso", "tipo", "numero", "data_emissao", "competencia",
                                        "prestador_doc", "prestador_nome", "tomador_doc", "tomador_nome",
                                        "codigo_servico", "descricao_servico", "valor_servico", "valor_iss",
-                                       "iss_retido", "valor_liquido", "cancelada", "anexo")}
+                                       "iss_retido", "valor_liquido", "cancelada", "anexo")} | {
+        "manual": n.chave_acesso.startswith(PREFIXO_MANUAL)}
 
 
 @router.get("/empresas/{eid}/notas")
@@ -211,5 +212,157 @@ def baixar_xml(nid: int, db: Session = Depends(get_db)):
     n = db.get(NotaFiscal, nid)
     if not n:
         raise HTTPException(404, "Nota não encontrada")
+    if n.chave_acesso.startswith(PREFIXO_MANUAL):
+        raise HTTPException(404, "Nota lançada manualmente: não tem XML")
     return Response(n.xml, media_type="application/xml",
                     headers={"Content-Disposition": f'attachment; filename="NFSe_{n.chave_acesso}.xml"'})
+
+
+# ---- Lançamento manual (colar da planilha) ----
+PREFIXO_MANUAL = "MANUAL-"
+COLUNAS_MANUAIS = ["Número da NF", "Data de emissão", "CNPJ do tomador", "Serviço", "Valor"]
+
+
+def _doc_valido(doc: str) -> bool:
+    from .contadores import cpf_valido
+    from .empresas import cnpj_valido
+    return cnpj_valido(doc) if len(doc) == 14 else cpf_valido(doc) if len(doc) == 11 else False
+
+
+def _data_br(v: str) -> date:
+    import re
+    v = v.strip()
+    if re.fullmatch(r"\d{4,5}(\.0+)?", v):  # data serial do Excel
+        from datetime import timedelta
+        return date(1899, 12, 30) + timedelta(days=int(float(v)))
+    for fmt in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(v.split(" ")[0], fmt).date()
+        except ValueError:
+            continue
+    raise ValueError("data inválida (use dd/mm/aaaa)")
+
+
+def _valor_br(v: str) -> Decimal:
+    import re
+    from decimal import InvalidOperation
+    t = re.sub(r"[R$\s]", "", v)
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    elif t.count(".") > 1:
+        t = t.replace(".", "")
+    try:
+        d = Decimal(t)
+    except InvalidOperation:
+        raise ValueError("valor inválido")
+    if d <= 0:
+        raise ValueError("valor deve ser maior que zero")
+    return d.quantize(Decimal("0.01"))
+
+
+def validar_linhas(db: Session, e: Empresa, texto: str) -> list[dict]:
+    """Lê o texto colado (colunas separadas por TAB ou ;) e valida cada linha."""
+    import re
+    existentes = {n for (n,) in db.execute(select(NotaFiscal.numero).where(
+        NotaFiscal.empresa_id == e.id, NotaFiscal.tipo == "emitida"))}
+    nomes = dict(db.execute(select(NotaFiscal.tomador_doc, NotaFiscal.tomador_nome).where(
+        NotaFiscal.tomador_nome.is_not(None))).all())
+    linhas, vistos = [], set()
+    for i, bruta in enumerate(texto.replace("\r", "").split("\n"), start=1):
+        if not bruta.strip():
+            continue
+        cols = [c.strip() for c in (bruta.split("\t") if "\t" in bruta else bruta.split(";"))]
+        if i == 1 and not re.search(r"\d", cols[0] or "") and len(cols) >= 3:
+            continue  # cabeçalho
+        erros = []
+        cols += [""] * (5 - len(cols))
+        numero = re.sub(r"\s", "", cols[0])
+        if not numero:
+            erros.append("número da nota vazio")
+        elif not re.fullmatch(r"\d{1,15}", numero):
+            erros.append("número da nota deve ter só dígitos")
+        else:
+            numero = str(int(numero))
+            if numero in existentes:
+                erros.append("nota já existe no sistema")
+            elif numero in vistos:
+                erros.append("número repetido na planilha")
+            vistos.add(numero)
+        emissao = None
+        try:
+            emissao = _data_br(cols[1])
+            if emissao > date.today():
+                erros.append("data de emissão no futuro")
+            elif emissao.year < 2000:
+                erros.append("data de emissão inválida")
+        except ValueError as ex:
+            erros.append(str(ex))
+        doc = re.sub(r"\D", "", cols[2])
+        if doc and len(doc) in (13, 10):  # zero à esquerda perdido no Excel
+            doc = doc.zfill(14 if len(doc) == 13 else 11)
+        if not doc:
+            erros.append("CNPJ do tomador vazio")
+        elif not _doc_valido(doc):
+            erros.append("CNPJ/CPF do tomador inválido")
+        servico = " ".join(cols[3].split())
+        if not servico:
+            erros.append("descrição do serviço vazia")
+        valor = None
+        try:
+            valor = _valor_br(cols[4])
+        except ValueError as ex:
+            erros.append(str(ex))
+        linhas.append({"linha": i, "numero": numero, "data_emissao": emissao.isoformat() if emissao else cols[1],
+                       "tomador_doc": doc or cols[2], "tomador_nome": nomes.get(doc), "servico": servico,
+                       "valor": str(valor) if valor is not None else cols[4], "erros": erros, "ok": not erros})
+    return linhas
+
+
+class TextoManual(BaseModel):
+    texto: str
+
+
+@router.post("/empresas/{eid}/notas-manuais/validar")
+def validar_manual(eid: int, dados: TextoManual, db: Session = Depends(get_db)):
+    e = _empresa(db, eid)
+    linhas = validar_linhas(db, e, dados.texto)
+    if not linhas:
+        raise HTTPException(400, "Nenhuma linha encontrada. Copie as linhas da planilha e cole no campo.")
+    ok = [x for x in linhas if x["ok"]]
+    return {"linhas": linhas, "validas": len(ok), "com_erro": len(linhas) - len(ok),
+            "total": str(sum((Decimal(x["valor"]) for x in ok), Decimal(0)))}
+
+
+@router.post("/empresas/{eid}/notas-manuais")
+def importar_manual(eid: int, dados: TextoManual, db: Session = Depends(get_db)):
+    """Valida de novo e grava só se todas as linhas estiverem corretas."""
+    e = _empresa(db, eid)
+    linhas = validar_linhas(db, e, dados.texto)
+    erradas = [x for x in linhas if not x["ok"]]
+    if not linhas:
+        raise HTTPException(400, "Nenhuma linha para importar")
+    if erradas:
+        raise HTTPException(400, f"{len(erradas)} linha(s) com erro. Corrija antes de importar.")
+    for x in linhas:
+        emissao = date.fromisoformat(x["data_emissao"])
+        v = Decimal(x["valor"])
+        db.add(NotaFiscal(
+            empresa_id=e.id, chave_acesso=f"{PREFIXO_MANUAL}{e.cnpj}-{x['numero']}", tipo="emitida",
+            numero=x["numero"], data_emissao=datetime(emissao.year, emissao.month, emissao.day, 12, tzinfo=timezone.utc),
+            competencia=emissao, prestador_doc=e.cnpj, prestador_nome=e.razao_social,
+            tomador_doc=x["tomador_doc"], tomador_nome=x["tomador_nome"], descricao_servico=x["servico"],
+            valor_servico=v, valor_iss=Decimal(0), iss_retido=False, valor_liquido=v, xml=""))
+    db.commit()
+    return {"importadas": len(linhas), "total": str(sum((Decimal(x["valor"]) for x in linhas), Decimal(0)))}
+
+
+@router.delete("/notas/{nid}")
+def excluir_manual(nid: int, db: Session = Depends(get_db)):
+    n = db.get(NotaFiscal, nid)
+    if not n:
+        raise HTTPException(404, "Nota não encontrada")
+    if not n.chave_acesso.startswith(PREFIXO_MANUAL):
+        raise HTTPException(400, "Só notas lançadas manualmente podem ser excluídas")
+    db.delete(n)
+    db.commit()
+    return {"ok": True}
