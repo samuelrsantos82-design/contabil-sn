@@ -273,3 +273,20 @@ def test_s1000_sempre_tem_indcoop_e_indconstr():
                         esocial_ind_opt_reg_eletron=0)
     xml = ev.s1000(e, 1).xml
     assert b"<indCoop>0</indCoop>" in xml and b"<indConstr>0</indConstr>" in xml
+
+
+def test_s1005_sem_rat_e_s1020_terceiros_0000_no_simples():
+    """v0.15.3: erros 1504 (aliqRat igual à da legislação, sem processo) e 247 (codTercs
+    incompatível: para classTrib 01 a 04 informar 0000)."""
+    from types import SimpleNamespace
+    from datetime import date
+    from app.services import esocial_eventos as ev
+    e = SimpleNamespace(cnpj="11222333000181", esocial_ini_valid=date(2021, 5, 1), esocial_class_trib="01",
+                        cnae_preponderante="6201501", cnaes=[], aliq_rat=1, fap="1.0000")
+    xml = ev.s1005(e, 1).xml
+    assert b"aliqGilrat" not in xml and b"aliqRat" not in xml and b"<cnaePrep>6201501</cnaePrep>" in xml
+    lot = SimpleNamespace(codigo="001", inicio_validade=date(2021, 5, 1), tipo="01", fpas="515", cod_terceiros="0115",
+                          descricao=None)
+    assert b"<codTercs>0000</codTercs>" in ev.s1020(e, lot, 1).xml
+    e.esocial_class_trib = "99"
+    assert b"<codTercs>0115</codTercs>" in ev.s1020(e, lot, 1).xml

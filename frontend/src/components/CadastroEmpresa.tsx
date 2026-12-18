@@ -718,11 +718,11 @@ function AbaEsocial({ form, set, cnaes }: PropsAba & { cnaes: CnaeEmpresa[] }) {
           <div className="col-span-2"><Campo rotulo="CNAE preponderante" dica={principal ? `Vazio: usa o principal (${principal.formatado})` : "Vazio: usa o CNAE principal"}>
             <input className="input font-mono" inputMode="numeric" maxLength={7} value={form.cnae_preponderante} placeholder={principal?.codigo}
               onChange={(e) => set({ cnae_preponderante: e.target.value.replace(/\D/g, "") })} /></Campo></div>
-          <div className="col-span-2"><Campo rotulo="Alíquota RAT" dica="Vazio: a da legislação para o CNAE">
+          <div className="col-span-2"><Campo rotulo="Alíquota RAT" dica="Só consulta: não vai no S-1005 (o e-Social usa a da legislação para o CNAE; diferente, só com processo)">
             <select className="input" value={form.aliq_rat} onChange={(e) => set({ aliq_rat: e.target.value })}>
               <option value="">—</option><option value="1">1%</option><option value="2">2%</option><option value="3">3%</option>
             </select></Campo></div>
-          <div className="col-span-2"><Campo rotulo="FAP" dica="De 0,5000 a 2,0000"><input className="input" value={form.fap} placeholder="1,0000"
+          <div className="col-span-2"><Campo rotulo="FAP" dica="Só consulta: o e-Social usa o FAP oficial"><input className="input" value={form.fap} placeholder="1,0000"
             onChange={(e) => set({ fap: e.target.value.replace(/[^\d,]/g, "") })} /></Campo></div>
         </div>
       </div>
