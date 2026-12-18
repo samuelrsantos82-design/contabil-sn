@@ -58,6 +58,14 @@ export default function ApuracaoAutomatica() {
   const [simulacao, setSimulacao] = useState<Simulacao | null>(null);
   const [remover, setRemover] = useState<Rotina | null>(null);
   const xid = Number(params.get("execucao")) || null;
+  // v0.20.2: mostra se o agendador está rodando e quando conferiu as rotinas por último
+  const [agendador, setAgendador] = useState<{ ligado: boolean; ultima_verificacao: string | null; ultimo_erro: string | null } | null>(null);
+  useEffect(() => {
+    const ver = () => api.get<typeof agendador>("/api/apuracao-automatica/agendador").then(setAgendador).catch(() => {});
+    ver();
+    const t = setInterval(() => { ver(); carregar(); }, 30000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const carregar = useCallback(() => api.get<Rotina[]>("/api/apuracao-automatica/agendamentos").then(setRotinas)
     .catch((e) => avisar("erro", e.message)), [avisar]);
@@ -141,12 +149,15 @@ export default function ApuracaoAutomatica() {
 
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         <Resumo_ icone={<CalendarClock />} rotulo="Próxima execução"
-          valor={proxima ? hora(proxima.proxima_execucao) : "Nenhuma rotina ativa"}
+          valor={proxima ? (new Date(proxima.proxima_execucao!).getTime() <= Date.now() + 60000 ? "Agora (em até 1 minuto)" : hora(proxima.proxima_execucao)) : "Nenhuma rotina ativa"}
           rodape={proxima ? `${proxima.nome} · competência ${fmtComp(proxima.proxima_competencia!)}` : "Ative uma rotina para agendar"} />
         <Resumo_ icone={<TriangleAlert />} rotulo="Paradas esperando você" valor={`${aguardando} empresa(s)`}
           rodape="Na última execução de cada rotina" alerta={aguardando > 0} />
-        <Resumo_ icone={<ShieldCheck />} rotulo="Regra de ouro" valor="Vermelho sempre para"
-          rodape="Amarelo segue a regra que você escolher na rotina" />
+        <Resumo_ icone={<ShieldCheck />} rotulo="Agendador"
+          valor={!agendador ? "…" : !agendador.ligado ? "Desligado" : agendador.ultimo_erro ? "Com erro" : "Ligado"}
+          alerta={!!agendador && (!agendador.ligado || !!agendador.ultimo_erro)}
+          rodape={agendador?.ultimo_erro ? agendador.ultimo_erro
+            : agendador?.ultima_verificacao ? `Conferiu as rotinas às ${hora(agendador.ultima_verificacao)} (a cada minuto)` : "Confere as rotinas a cada minuto com o sistema aberto"} />
       </div>
 
       <Cartao titulo="Rotinas" icone={<Clock />} subtitulo="O sistema precisa estar aberto no computador no horário da rotina" semPadding>

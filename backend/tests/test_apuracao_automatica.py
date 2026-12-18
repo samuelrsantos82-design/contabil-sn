@@ -272,3 +272,45 @@ def test_validacoes_do_agendamento(client):
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "dia": 10, "dia_limite": 5}).status_code == 400
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "todas_empresas": False}).status_code == 400
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "hora": "25:00"}).status_code == 422
+
+
+def test_executar_agora_antes_nao_impede_o_horario_agendado(client, fake):
+    """v0.20.2: o usuário clicou em Executar agora no mesmo dia; no horário agendado a rotina roda igual."""
+    login(client)
+    _empresa(client, notas=())
+    aid = _rotina(client, competencia_fixa=None, dia=18, hora="19:55", dia_limite=18)
+    r = client.post(f"/api/apuracao-automatica/agendamentos/{aid}/executar", json={"competencia": "2026-11"})
+    assert r.status_code == 200
+    from app import db as dbmod
+    with dbmod._Session() as s:
+        assert robo.tick(s, datetime(2026, 12, 18, 19, 54, tzinfo=BR)) == []
+        assert len(robo.tick(s, datetime(2026, 12, 18, 19, 55, tzinfo=BR))) == 1
+        assert robo.tick(s, datetime(2026, 12, 18, 19, 56, tzinfo=BR)) == []  # uma vez só
+    ag = client.get(f"/api/apuracao-automatica/agendamentos/{aid}").json()
+    assert ag["agendada_em"] == "2026-12-18"
+
+
+def test_mudar_o_dia_no_mesmo_mes_executa_de_novo(client, fake):
+    login(client)
+    _empresa(client, notas=())
+    aid = _rotina(client, competencia_fixa=None, dia=5, hora="07:00", dia_limite=20)
+    from app import db as dbmod
+    with dbmod._Session() as s:
+        assert len(robo.tick(s, datetime(2026, 12, 5, 7, 0, tzinfo=BR))) == 1
+    r = client.get(f"/api/apuracao-automatica/agendamentos/{aid}").json()
+    dados = {k: r[k] for k in ("nome", "ativo", "modo", "todas_empresas", "empresas", "competencia_fixa",
+                               "hora", "dia_limite", "executar_ao_abrir", "buscar_notas", "regras")}
+    assert client.put(f"/api/apuracao-automatica/agendamentos/{aid}", json={**dados, "dia": 18, "hora": "19:55"}).status_code == 200
+    with dbmod._Session() as s:
+        assert len(robo.tick(s, datetime(2026, 12, 18, 19, 56, tzinfo=BR))) == 1
+
+
+def test_agendador_mostra_que_esta_ligado(client):
+    login(client)
+    r = client.get("/api/apuracao-automatica/agendador").json()
+    assert r["ligado"] is False  # nos testes o agendador fica desligado
+    robo.iniciar_agendador(intervalo=3600)
+    try:
+        assert client.get("/api/apuracao-automatica/agendador").json()["ligado"] is True
+    finally:
+        robo.parar_agendador()
