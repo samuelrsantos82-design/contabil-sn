@@ -135,3 +135,21 @@ def test_declaracao_sem_atividade_zerada():
     assert d["folhasSalario"] == [{"pa": 202602, "valor": 50.0}]
     sem = montar_declaracao("11222333000181", [], 0)
     assert "atividades" not in sem["estabelecimentos"][0] and sem["receitaPaCompetenciaInterno"] == 0
+
+
+@pytest.mark.parametrize("status", [200, 400, 404])
+def test_e2220_sem_documentos_novos_nao_e_erro(status):
+    """v0.20.2: E2220 (nenhum documento a partir do NSU) quer dizer 'sem notas novas'."""
+    def h(req):
+        return httpx.Response(status, json={"StatusProcessamento": "REJEICAO", "Erros": [
+            {"Codigo": "E2220", "Descricao": "Nenhum documento localizado - não existem documentos fiscais "
+                                             "para o Contribuinte a partir do NSU informado."}]})
+    assert _cli(h).baixar_tudo(CLI, 7) == ([], 7)
+
+
+def test_e2220_junto_com_outro_erro_continua_erro():
+    def h(req):
+        return httpx.Response(400, json={"StatusProcessamento": "REJEICAO", "Erros": [
+            {"Codigo": "E2220", "Descricao": "Nenhum documento"}, {"Codigo": "E2245", "Descricao": "Sem procuração"}]})
+    with pytest.raises(adn.ErroADN):
+        _cli(h).baixar_tudo(CLI, 0)

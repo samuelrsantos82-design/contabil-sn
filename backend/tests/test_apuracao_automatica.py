@@ -314,3 +314,32 @@ def test_agendador_mostra_que_esta_ligado(client):
         assert client.get("/api/apuracao-automatica/agendador").json()["ligado"] is True
     finally:
         robo.parar_agendador()
+
+
+def test_portal_falha_mas_ja_tem_notas_segue_a_apuracao(client, fake, monkeypatch):
+    """v0.20.2: se a busca no Portal Nacional falhar e já houver notas da competência, a rotina segue com elas."""
+    from fastapi import HTTPException
+    from app.routers import notas
+
+    def falha(eid, db):
+        raise HTTPException(502, "O Portal Nacional devolveu um erro: E2299 instável")
+    monkeypatch.setattr(notas, "importar_portal", falha)
+    login(client)
+    eid = _empresa(client)
+    fake.valor = _valor_sistema(client, eid)
+    linha = _executar(client, _rotina(client, buscar_notas=True))["empresas"][0]
+    assert linha["situacao"] == "pronta" and linha["etapa"] == "auditoria2", linha
+    aviso = [r for r in linha["log"] if r["etapa"] == "notas"]
+    assert aviso and aviso[0]["status"] == "atencao" and "1 nota(s) de 10/2026" in aviso[0]["texto"]
+
+
+def test_portal_falha_sem_notas_da_competencia_e_erro_tecnico(client, fake, monkeypatch):
+    from fastapi import HTTPException
+    from app.routers import notas
+
+    monkeypatch.setattr(notas, "importar_portal",
+                        lambda eid, db: (_ for _ in ()).throw(HTTPException(502, "Portal fora do ar")))
+    login(client)
+    _empresa(client, notas=(("1", "2026-09"),))
+    linha = _executar(client, _rotina(client, buscar_notas=True))["empresas"][0]
+    assert linha["situacao"] == "erro_tecnico" and linha["etapa"] == "notas", linha

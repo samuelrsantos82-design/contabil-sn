@@ -24,10 +24,11 @@ import threading
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import (AgendamentoApuracao, Empresa, ExecucaoApuracao, ExecucaoEmpresa, na_competencia, utc)
+from ..models import (AgendamentoApuracao, Empresa, ExecucaoApuracao, ExecucaoEmpresa, NotaFiscal, na_competencia,
+                      utc)
 
 log = logging.getLogger("contabil.apuracao_automatica")
 BRASILIA = timezone(timedelta(hours=-3))  # sem horário de verão desde 2019
@@ -169,6 +170,14 @@ def _log(ee: ExecucaoEmpresa, etapa: str | None, status: str, texto: str):
     ee.log_json = json.dumps(itens[-80:], ensure_ascii=False)
 
 
+def notas_da_competencia(db: Session, eid: int, comp: date) -> int:
+    """Quantas notas não canceladas a empresa já tem lançadas na competência."""
+    fim = date(comp.year + comp.month // 12, comp.month % 12 + 1, 1)
+    return db.scalar(select(func.count(NotaFiscal.id)).where(
+        NotaFiscal.empresa_id == eid, NotaFiscal.competencia >= date(comp.year, comp.month, 1),
+        NotaFiscal.competencia < fim, NotaFiscal.cancelada.is_(False))) or 0
+
+
 def _etapa(db: Session, ee: ExecucaoEmpresa, etapa: str):
     ee.etapa = etapa
     db.commit()
@@ -218,8 +227,17 @@ def processar(db: Session, ee: ExecucaoEmpresa):
         if not (a and a.situacao == "transmitida"):
             if ag.buscar_notas and not (a and a.fechada):
                 _etapa(db, ee, "notas")
-                r = notas.importar_portal(eid, db)
-                _log(ee, "notas", "ok", f"{r.get('nova', 0)} nota(s) nova(s) no Portal Nacional")
+                try:
+                    r = notas.importar_portal(eid, db)
+                    _log(ee, "notas", "ok", f"{r.get('nova', 0)} nota(s) nova(s) no Portal Nacional")
+                except HTTPException as ex:
+                    # Se a empresa já tem notas da competência no sistema, segue com elas
+                    qtd = notas_da_competencia(db, eid, comp)
+                    if not qtd:
+                        raise
+                    _log(ee, "notas", "atencao",
+                         f"Não foi possível buscar notas no Portal Nacional ({ex.detail}). "
+                         f"Seguindo com as {qtd} nota(s) de {comp:%m/%Y} já lançadas em Notas fiscais.")
 
             _etapa(db, ee, "calcular")
             if a and a.fechada:
