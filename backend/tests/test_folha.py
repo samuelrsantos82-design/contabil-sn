@@ -173,3 +173,28 @@ def test_datas_de_pagamento_do_cadastro(client):
     client.post("/api/trabalhista/folha/calcular", json={"competencia": "2026-10", "socio_ids": [l["socio_id"]]})
     f = client.get("/api/trabalhista/folha", params={"competencia": "2026-10"}).json()
     assert f["linhas"][0]["data_pagamento"] == "2026-11-07"  # 1/11 domingo, 2/11 Finados, sábado 7/11 é o 5º
+
+
+def test_s2300_rejeitado_reenvia_com_estabelecimento(client, monkeypatch):
+    """v0.17.3: S-2300 rejeitado (erro 8, sem localTrabGeral) é reenviado com XML novo, com o estabelecimento,
+    e o detalhe mostra a versão que gerou o XML enviado."""
+    login(client)
+    e = _preparar(client)
+    falso = ESocialFalso()
+    _simular(monkeypatch, falso)
+    for f in (1, 1):
+        _enviar(client, f, e["id"])
+        client.post("/api/trabalhista/fases/consultar", json={})
+    falso.rejeitar = {"S-2300": ("401", "Conteudo do evento inválido.")}
+    client.post("/api/trabalhista/pro-labore/s2300/enviar", json={"empresas": [e["id"]]})
+    client.post("/api/trabalhista/fases/consultar", json={})
+    st = _cad(client)["linhas"][0]["s2300"]
+    assert st["situacao"] == "rejeitado" and st["com_local_trabalho"] and st["versao"].startswith("ContabilSN")
+    falso.rejeitar = {}
+    r = client.post("/api/trabalhista/pro-labore/s2300/enviar", json={"empresas": [e["id"]]}).json()
+    assert r["enviados"] == 1, r
+    client.post("/api/trabalhista/fases/consultar", json={})
+    st = _cad(client)["linhas"][0]["s2300"]
+    assert st["situacao"] == "aceito"
+    xml = client.get(f"/api/trabalhista/eventos/xml/{st['xml_id']}").text
+    assert "<localTrabGeral><tpInsc>1</tpInsc><nrInsc>11222333000181</nrInsc></localTrabGeral>" in xml

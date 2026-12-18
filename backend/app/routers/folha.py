@@ -46,7 +46,14 @@ def _status_s2300(db: Session, e: Empresa, s: EmpresaSocio) -> dict:
     evts = list(db.scalars(select(EsocialEvento).where(EsocialEvento.empresa_id == e.id, EsocialEvento.tipo == "S-2300",
                                                        EsocialEvento.referencia == ref[:60]).order_by(EsocialEvento.id)))
     it = {"tipo": "S-2300", "referencia": ref, "descricao": f"Início TSVE - {s.nome}", "pendencias": ev.pendencias_socio(e, s)}
-    return tb._estado_item(it, evts)
+    st = tb._estado_item(it, evts)
+    # v0.17.3: qual XML foi enviado por último (para conferir a versão do sistema que o gerou e o conteúdo)
+    ultimo = next((x for x in reversed(evts) if x.situacao in ("enviado", "aceito", "rejeitado")), None)
+    st["xml_id"] = ultimo.id if ultimo else None
+    m = re.search(r"<verProc>([^<]*)</verProc>", ultimo.xml or "") if ultimo else None
+    st["versao"] = m.group(1) if m else None
+    st["com_local_trabalho"] = bool(ultimo and "<localTrabGeral>" in (ultimo.xml or ""))
+    return st
 
 
 # ======================= Cadastro Pró-labore =======================
