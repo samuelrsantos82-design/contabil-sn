@@ -209,3 +209,20 @@ def test_regras_do_cadastro_irrf_e_pro_labore_usa_tabela(client):
         assert client.delete(f"/api/tabelas-calculo/irrf/{i}").status_code == 200
     r = client.delete(f"/api/tabelas-calculo/irrf/{ids[-1]}")
     assert r.status_code == 400 and "única" in r.json()["detail"]
+
+
+def test_s1000_de_outro_sistema_libera_fechamento(client, monkeypatch):
+    """v0.16.1: empresa cujo S-1000 foi enviado por outro sistema (eventos importados do e-Social)."""
+    login(client)
+    e = _preparar(client)
+    from app import db as banco
+    from app.models import EsocialEvento
+    from sqlalchemy.orm import Session
+    l, _ = _radar(client, e["id"])
+    assert "Buscar no e-Social" in l["motivo"]
+    with Session(banco.get_engine()) as s:
+        s.add(EsocialEvento(empresa_id=e["id"], tipo="S-1005", referencia="11222333000181", id_evento="X" * 36,
+                            xml="<x/>", situacao="importado"))
+        s.commit()
+    l, _ = _radar(client, e["id"])
+    assert "S-1000" not in (l["motivo"] or "")
