@@ -45,6 +45,14 @@ def opcoes():
             "nao_liberaveis": robo.NAO_LIBERAVEIS, "titulos": robo.TITULOS_ITENS}
 
 
+@router.get("/agendador")
+def agendador():
+    """v0.20.2: o agendador está rodando? Quando conferiu as rotinas por último?"""
+    return {"ligado": robo.ESTADO["ligado"], "ultima_verificacao": robo.ESTADO["ultima_verificacao"],
+            "ultimo_erro": robo.ESTADO["ultimo_erro"], "em_execucao": robo.TRAVA.locked(),
+            "agora": robo.agora_br().isoformat()}
+
+
 class DadosAgendamento(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     ativo: bool = False
@@ -81,6 +89,7 @@ def _publica(db: Session, ag: AgendamentoApuracao) -> dict:
             "dia": ag.dia, "hora": ag.hora, "dia_limite": ag.dia_limite,
             "executar_ao_abrir": ag.executar_ao_abrir, "buscar_notas": ag.buscar_notas,
             "regras": robo.regras(ag),
+            "agendada_em": ag.agendada_em.isoformat() if ag.agendada_em else None,
             "proxima_execucao": prox.isoformat() if prox else None,
             "proxima_competencia": robo.competencia_de(ag, prox.date()).strftime("%Y-%m") if prox else None,
             "ultima_execucao": _resumo(ult)}

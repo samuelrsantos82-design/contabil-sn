@@ -625,6 +625,9 @@ class AgendamentoApuracao(Base):
     buscar_notas: Mapped[bool] = mapped_column(Boolean, default=True)
     # Itens amarelos do Painel de auditoria: {"aliquota": "parar" | "seguir", ...}
     regras_json: Mapped[str | None] = mapped_column(Text)
+    # v0.20.2: data (dia agendado do mês) da última execução principal feita pelo agendador.
+    # "Executar agora" não conta: o horário agendado roda mesmo que o usuário já tenha executado à mão.
+    agendada_em: Mapped[date | None] = mapped_column(Date)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 

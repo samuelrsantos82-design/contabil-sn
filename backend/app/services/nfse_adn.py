@@ -115,6 +115,21 @@ class FalhaConexao(ErroADN):
     """O servidor derrubou a conexão ou não respondeu (tentamos outro modo TLS)."""
 
 
+CODIGOS_SEM_DOCUMENTOS = {"E2220"}
+
+
+def _so_sem_documentos(erros: list) -> bool:
+    """True quando o ADN só avisou que não há documentos a partir do NSU (E2220)."""
+    codigos = set()
+    for e in erros or []:
+        if isinstance(e, dict):
+            codigos.add(str(_get(e, "Codigo", default="") or "").upper())
+        else:
+            texto = str(e).upper()
+            codigos.add("E2220" if "E2220" in texto else texto)
+    return bool(codigos) and codigos <= CODIGOS_SEM_DOCUMENTOS
+
+
 def traduz_erros(erros: list, cnpj: str, cnpj_cert: str | None) -> ErroADN:
     """Transforma a lista Erros do ADN em uma mensagem clara."""
     itens = []
@@ -188,6 +203,11 @@ class ClienteADN:
         if isinstance(js, dict):
             resp = interpreta_resposta(js)
             if resp.erros and not resp.documentos:
+                if _so_sem_documentos(resp.erros):
+                    # E2220: não há documentos novos a partir do NSU informado.
+                    # Não é erro: só quer dizer que não há notas novas no Portal.
+                    return RespostaLote(status="NENHUM_DOCUMENTO_LOCALIZADO", alertas=resp.alertas,
+                                        tipo_consulta=resp.tipo_consulta)
                 raise traduz_erros(resp.erros, cnpj, self.cnpj_certificado)
         else:
             resp = None
