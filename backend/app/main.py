@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .db import init_db
-from .routers import analise, apuracao, auth, contadores, certificados, cnae, empresas, esteira, notas, sistema, esocial, tomadores, radar_pgdas, consumo_api, trabalhista, defis, tabelas_calculo, folha, servicos
+from .routers import analise, apuracao, auth, contadores, certificados, cnae, empresas, esteira, notas, sistema, esocial, tomadores, radar_pgdas, consumo_api, trabalhista, defis, tabelas_calculo, folha, servicos, apuracao_automatica
 
 
 def pasta_static() -> Path:
@@ -23,13 +23,19 @@ def pasta_static() -> Path:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    from .config import get_settings
+    from .services import apuracao_automatica as robo
+    if get_settings().agendador:
+        robo.iniciar_agendador()
     yield
+    robo.parar_agendador()
 
 
 app = FastAPI(title="Contábil SN", version=__version__, lifespan=lifespan)
 for r in (auth.router, auth.usuarios, certificados.router, empresas.router, notas.router,
           apuracao.router, esteira.router, cnae.router, sistema.router, esocial.router, analise.router, contadores.router,
-          tomadores.router, radar_pgdas.router, consumo_api.router, folha.router, trabalhista.router, defis.router, tabelas_calculo.router, servicos.router):
+          tomadores.router, radar_pgdas.router, consumo_api.router, folha.router, trabalhista.router, defis.router, tabelas_calculo.router, servicos.router,
+          apuracao_automatica.router):
     app.include_router(r)
 
 

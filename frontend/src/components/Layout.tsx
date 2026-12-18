@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, Bell, Wallet, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness } from "lucide-react";
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness, Bot } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
 import { FiltroEmpresasTopo } from "./FiltroEmpresas";
@@ -61,6 +61,7 @@ export default function Layout() {
     { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Ano todo por empresa: recibo, declaração, extrato e DAS" },
     { para: "/notas", rotulo: "Notas Fiscais", icone: FileText, grupo: "Tributário", descricao: "Importar e conferir NFS-e" },
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Tributário", descricao: "PGDAS-D e geração do DAS" },
+    { para: "/rotinas-apuracao", rotulo: "Apuração automática", icone: Bot, grupo: "Tributário", descricao: "Rotinas agendadas que apuram sozinhas e param na auditoria" },
     { para: "/defis", rotulo: "Defis", icone: FileSpreadsheet, grupo: "Tributário", descricao: "Declaração anual do Simples (DEFIS) pelo Integra Contador" },
     { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
     { para: "/servicos", rotulo: "Serviço", icone: BriefcaseBusiness, grupo: "Tributário", descricao: "Cadastro de serviços com o anexo do Simples e o Fator R" },

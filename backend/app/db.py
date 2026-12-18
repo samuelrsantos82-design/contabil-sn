@@ -34,6 +34,7 @@ def init_db():
     tinha_socios = inspect(engine).has_table("empresa_socios")
     tinha_tomadores = inspect(engine).has_table("tomadores")
     tinha_servicos = inspect(engine).has_table("servicos")
+    tinha_agendamentos = inspect(engine).has_table("agendamentos_apuracao")
     tinha_comp_inicio = inspect(engine).has_table("empresas") and any(
         c["name"] == "competencia_inicio" for c in inspect(engine).get_columns("empresas"))
     Base.metadata.create_all(engine)
@@ -46,6 +47,20 @@ def init_db():
     _preparar_esocial(engine)
     if not tinha_servicos:
         _preparar_servicos(engine)
+    if not tinha_agendamentos:
+        _preparar_apuracao_automatica(engine)
+
+
+def _preparar_apuracao_automatica(engine):
+    """v0.19.0: deixa a Rotina mensal sugerida pronta (pausada, no modo Só conferir) para o usuário revisar e ativar."""
+    from sqlalchemy.orm import Session
+
+    from .models import AgendamentoApuracao
+
+    with Session(engine) as db:
+        db.add(AgendamentoApuracao(nome="Rotina mensal", ativo=False, modo="conferir", todas_empresas=True,
+                                   dia=5, hora="07:00", dia_limite=18, executar_ao_abrir=True, buscar_notas=True))
+        db.commit()
 
 
 def _preparar_servicos(engine):

@@ -581,3 +581,77 @@ def na_competencia(comp: date):
 def cliente_na_competencia(e: "Empresa", comp: date) -> bool:
     """Mesma regra de na_competencia, para uma empresa já carregada."""
     return e.competencia_inicio is None or e.competencia_inicio <= date(comp.year, comp.month, 1)
+
+
+class AgendamentoApuracao(Base):
+    """v0.19.0: rotina agendada que apura o Simples sozinha (Tributário > Apuração automática).
+    Segue a esteira da Apuração e para a empresa quando o Painel de auditoria não passa."""
+    __tablename__ = "agendamentos_apuracao"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(120))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # conferir = vai até Conferir PGDAS (não transmite) | aprovar = transmite depois da aprovação
+    # do usuário | automatico = transmite e gera o DAS sozinha
+    modo: Mapped[str] = mapped_column(String(12), default="conferir", server_default="conferir")
+    # Empresas: todas as ativas na competência ou só as escolhidas (lista de ids em JSON)
+    todas_empresas: Mapped[bool] = mapped_column(Boolean, default=True)
+    empresas_json: Mapped[str | None] = mapped_column(Text)
+    # Competência: None = mês anterior à data da execução
+    competencia_fixa: Mapped[date | None] = mapped_column(Date)
+    dia: Mapped[int] = mapped_column(Integer, default=5)
+    hora: Mapped[str] = mapped_column(String(5), default="07:00")
+    # Último dia do mês em que a rotina ainda roda (perdeu o horário, repescagem e novas tentativas)
+    dia_limite: Mapped[int] = mapped_column(Integer, default=18)
+    executar_ao_abrir: Mapped[bool] = mapped_column(Boolean, default=True)
+    buscar_notas: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Itens amarelos do Painel de auditoria: {"aliquota": "parar" | "seguir", ...}
+    regras_json: Mapped[str | None] = mapped_column(Text)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class ExecucaoApuracao(Base):
+    """v0.19.0: uma execução da rotina numa competência (a repescagem continua a mesma execução)."""
+    __tablename__ = "execucoes_apuracao"
+    __table_args__ = (UniqueConstraint("agendamento_id", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agendamento_id: Mapped[int] = mapped_column(ForeignKey("agendamentos_apuracao.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    # executando | concluida
+    situacao: Mapped[str] = mapped_column(String(12), default="executando")
+    iniciada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    terminada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última vez que a rotina passou pelas empresas (a repescagem roda uma vez por dia)
+    rodada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    agendamento: Mapped[AgendamentoApuracao] = relationship()
+    empresas: Mapped[list["ExecucaoEmpresa"]] = relationship(cascade="all, delete-orphan", back_populates="execucao")
+
+
+class ExecucaoEmpresa(Base):
+    """v0.19.0: onde cada empresa está na execução e por que parou."""
+    __tablename__ = "execucoes_apuracao_empresas"
+    __table_args__ = (UniqueConstraint("execucao_id", "empresa_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    execucao_id: Mapped[int] = mapped_column(ForeignKey("execucoes_apuracao.id", ondelete="CASCADE"), index=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    # Última etapa alcançada: notas | calcular | auditoria1 | fechar | conferir | auditoria2 | transmitir | das
+    etapa: Mapped[str | None] = mapped_column(String(12))
+    # pendente | executando | pronta (modo conferir) | aguardando_aprovacao | concluida | sem_das |
+    # parada (auditoria/regra: espera o usuário) | erro_tecnico (tenta de novo) | manual (tirada da rotina)
+    situacao: Mapped[str] = mapped_column(String(22), default="pendente")
+    motivo: Mapped[str | None] = mapped_column(Text)
+    # Itens do Painel de auditoria que pararam a empresa (ids), para o usuário liberar
+    itens_parada_json: Mapped[str | None] = mapped_column(Text)
+    tentativas: Mapped[int] = mapped_column(Integer, default=0)
+    proxima_tentativa: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Transmissão aprovada pelo usuário (modo aprovar)
+    aprovada_por: Mapped[str | None] = mapped_column(String(160))
+    aprovada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Itens da auditoria liberados pelo usuário nesta competência: [{"item", "por", "em"}]
+    liberados_json: Mapped[str | None] = mapped_column(Text)
+    # Registro do robô: [{"em", "etapa", "status", "texto"}]
+    log_json: Mapped[str | None] = mapped_column(Text)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+    execucao: Mapped[ExecucaoApuracao] = relationship(back_populates="empresas")
+    empresa: Mapped[Empresa] = relationship()

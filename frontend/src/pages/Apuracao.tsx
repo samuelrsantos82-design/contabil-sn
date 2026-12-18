@@ -8,6 +8,7 @@ import { api, ApiError, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from ".
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, ItemMenu, MenuAcoes, Modal, Selo, useAviso, Vazio } from "../components/ui";
 import { SERIES } from "../components/graficos";
+import { AvisoRotina } from "../components/AvisoRotina";
 
 type Parcela = { anexo: string; iss_retido: boolean; receita: string; faixa: number; aliquota_efetiva: string; tributos: Record<string, string>; valor: string };
 type Calculo = { rbt12: string; receita_mes: string; valor_das: string; parcelas: Parcela[]; avisos: string[] };
@@ -175,6 +176,9 @@ export default function Apuracao() {
       <Cabecalho sobretitulo="Tributário" titulo="Apuração do Simples Nacional"
         subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
         acoes={<MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "declaracao", "pgdas"].includes(ocupado)} />} />
+
+      {/* v0.19.0: a Apuração automática passou por esta empresa: onde parou e por quê */}
+      <AvisoRotina empresaId={empresa.id} comp={comp} versao={previa?.salva?.atualizado_em ?? ""} aoMudar={carregar} />
 
       {/* v0.17.7: esteira das etapas, na ordem. Cada card só libera quando a etapa obrigatória anterior foi feita. */}
       <Esteira etapas={[
