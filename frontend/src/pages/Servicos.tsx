@@ -7,7 +7,7 @@ import { Botao, Cabecalho, Campo, Cartao, Modal, Paginacao, Selo, useAviso, Vazi
 export type Servico = {
   id: number; codigo: number; codigo_tributacao: string; codigo_formatado: string; descricao: string;
   anexo: string | null; fator_r: boolean; observacao: string | null; origem: string | null; notas: number; empresas: number;
-  classificado_por: "manual" | "analista" | null;
+  classificado_por: "manual" | "analista" | null; descricao_oficial: boolean | null;
   ia: { anexo: string; fator_r: boolean; justificativa: string | null; confianca: "alta" | "baixa" | null; em: string; igual: boolean } | null;
 };
 const rotuloIa = (ia: NonNullable<Servico["ia"]>) => ia.fator_r ? "III ou V (Fator R)" : `Anexo ${ia.anexo}`;
@@ -31,6 +31,18 @@ export default function Servicos() {
   const [analisando, setAnalisando] = useState(false);
   const [aplicando, setAplicando] = useState(false);
   const [sugestaoForm, setSugestaoForm] = useState<Servico["ia"]>(null);
+  // v0.19.1: descrição oficial da tabela cTribNac para o código digitado (null = buscando ou incompleto; false = fora da tabela)
+  const [oficial, setOficial] = useState<{ descricao: string; incidencia_texto: string | null } | false | null>(null);
+  const codForm = form?.codigo_tributacao.replace(/\D/g, "") ?? "";
+  useEffect(() => {
+    setOficial(null);
+    if (codForm.length !== 6) return;
+    let vivo = true;
+    api.get<{ descricao: string; incidencia_texto: string | null }>(`/api/ctribnac/${codForm}`)
+      .then((r) => { if (vivo) setOficial(r); })
+      .catch(() => { if (vivo) setOficial(false); });
+    return () => { vivo = false; };
+  }, [codForm]);
 
   const carregar = () => api.get<{ servicos: Servico[]; empresas_por_servico: number }>("/api/servicos")
     .then((r) => { setLista(r.servicos); setPorServico(r.empresas_por_servico); })
@@ -191,8 +203,9 @@ export default function Servicos() {
                     <td className="whitespace-nowrap font-mono text-xs">{s.codigo_formatado}</td>
                     <td className="min-w-64">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium">{s.descricao}</span>
+                        <span className="line-clamp-2 font-medium" title={s.descricao}>{s.descricao}</span>
                         {s.origem === "nota" && <Selo>Da nota</Selo>}
+                        {s.descricao_oficial === false && <span title="Código fora da tabela cTribNac da NFS-e: a descrição é a informada no cadastro"><Selo cor="amarelo">Fora da tabela</Selo></span>}
                       </div>
                       {s.observacao && <p className="text-xs text-slate-400">{s.observacao}</p>}
                     </td>
@@ -237,7 +250,19 @@ export default function Servicos() {
                   required autoFocus placeholder="01.07.01" />
               </Campo>
             </div>
-            <div className="col-span-3"><Campo rotulo="Descrição do serviço"><input className="input" value={form.descricao} onChange={(e) => setForm({ ...form, descricao: e.target.value })} required minLength={3} /></Campo></div>
+            <div className="col-span-3">
+              <Campo rotulo="Descrição do serviço" dica={oficial === false ? "Código fora da tabela cTribNac: informe a descrição" : "Descrição oficial da tabela cTribNac da NFS-e"}>
+                {oficial === false ? (
+                  <input className="input border-amber-300" value={form.descricao} onChange={(e) => setForm({ ...form, descricao: e.target.value })} required minLength={3} />
+                ) : (
+                  <div className="input min-h-[2.5rem] bg-slate-50 text-slate-600" title={oficial ? oficial.descricao : ""}>
+                    {codForm.length !== 6 ? <span className="text-slate-400">Digite o código para buscar a descrição</span>
+                      : oficial ? <span className="line-clamp-3">{oficial.descricao}</span>
+                      : <Loader2 className="h-4 w-4 animate-spin text-violet-500" />}
+                  </div>
+                )}
+              </Campo>
+            </div>
             <div className="col-span-3">
               <Campo rotulo="Anexo do Simples">
                 <select className="input" value={form.anexo} onChange={(e) => setForm({ ...form, anexo: e.target.value, fator_r: ["III", "V"].includes(e.target.value) ? form.fator_r : false })}>

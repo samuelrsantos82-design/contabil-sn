@@ -434,6 +434,18 @@ class Servico(Base):
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 
+class CTribNac(Base):
+    """v0.19.1: tabela oficial de códigos de tributação nacional da NFS-e (Anexo B do Sistema Nacional NFS-e).
+    Vem embutida no sistema e pode ser atualizada importando a planilha oficial."""
+    __tablename__ = "ctribnac"
+    codigo: Mapped[str] = mapped_column(String(6), primary_key=True)  # 6 dígitos, ex.: 010701
+    item_lc116: Mapped[str | None] = mapped_column(String(10))  # ex.: 01.07
+    descricao: Mapped[str] = mapped_column(String(1000))
+    incidencia: Mapped[str | None] = mapped_column(String(5))  # regra de incidência do ISSQN (EP, LP, ET...)
+    origem: Mapped[str] = mapped_column(String(10), default="embutida")  # embutida | importada
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
 class ReceitaHistorica(Base):
     """Receita bruta de meses anteriores ao uso do sistema (para o RBT12)."""
     __tablename__ = "receitas_historicas"

@@ -45,7 +45,7 @@ def test_servicos_cadastro_automatico_e_regra_do_anexo(client):
     lista = client.get("/api/servicos").json()["servicos"]
     assert {s["codigo_tributacao"]: s["anexo"] for s in lista} == {"010701": None, "070201": None, "172001": None}
     sup = next(s for s in lista if s["codigo_tributacao"] == "010701")
-    assert sup["codigo_formatado"] == "01.07.01" and sup["descricao"] == "Suporte" and sup["notas"] == 3
+    assert sup["codigo_formatado"] == "01.07.01" and sup["descricao"].startswith("Suporte técnico em informática") and sup["descricao_oficial"] and sup["notas"] == 3
 
     # padrão automático: tudo no anexo da empresa, como antes
     antes, p = _parcelas(client, eid)

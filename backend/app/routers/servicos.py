@@ -10,7 +10,7 @@ from ..security import usuario_atual
 import os
 from datetime import datetime, timezone
 
-from ..services import analista, configuracoes
+from ..services import analista, configuracoes, ctribnac
 from ..services.servicos import ANEXOS, formatar_codigo, importar_das_notas, normalizar_codigo, proximo_codigo
 
 router = APIRouter(prefix="/api/servicos", tags=["servicos"], dependencies=[Depends(usuario_atual)])
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/servicos", tags=["servicos"], dependencies=[Depe
 
 class DadosServico(BaseModel):
     codigo_tributacao: str
-    descricao: str
+    descricao: str | None = None  # v0.19.1: vem da tabela cTribNac; só é usada se o código não estiver nela
     anexo: str | None = None
     fator_r: bool = False
     observacao: str | None = None
@@ -35,9 +35,7 @@ class DadosServico(BaseModel):
     @classmethod
     def _desc(cls, v):
         v = " ".join((v or "").split())
-        if len(v) < 3:
-            raise ValueError("Informe a descrição do serviço")
-        return v[:400]
+        return v[:400] or None
 
     @field_validator("anexo")
     @classmethod
@@ -54,8 +52,8 @@ class DadosServico(BaseModel):
         return v[:400] or None
 
 
-def publico(s: Servico, notas: int = 0, empresas: int = 0) -> dict:
-    return {"id": s.id, "codigo": s.codigo, "codigo_tributacao": s.codigo_tributacao,
+def publico(s: Servico, notas: int = 0, empresas: int = 0, oficial: bool | None = None) -> dict:
+    return {"descricao_oficial": oficial,"id": s.id, "codigo": s.codigo, "codigo_tributacao": s.codigo_tributacao,
             "codigo_formatado": formatar_codigo(s.codigo_tributacao), "descricao": s.descricao,
             "anexo": s.anexo, "fator_r": bool(s.fator_r), "observacao": s.observacao, "origem": s.origem,
             "notas": notas, "empresas": empresas, "atualizado_em": s.atualizado_em,
@@ -71,6 +69,12 @@ def _aplicar(db: Session, s: Servico, d: DadosServico):
     outro = db.scalar(select(Servico).where(Servico.codigo_tributacao == d.codigo_tributacao, Servico.id != (s.id or 0)))
     if outro:
         raise HTTPException(400, f"Este código de tributação já está cadastrado no serviço código {outro.codigo}")
+    oficial = ctribnac.descricao(db, d.codigo_tributacao)
+    if oficial:
+        d.descricao = oficial[:400]
+    elif not d.descricao or len(d.descricao) < 3:
+        raise HTTPException(400, f"O código {formatar_codigo(d.codigo_tributacao)} não está na tabela cTribNac da NFS-e. "
+                                 "Confira o código ou informe a descrição do serviço")
     mudou = (d.anexo, d.fator_r) != (s.anexo, bool(s.fator_r))
     for k, v in d.model_dump().items():
         setattr(s, k, v)
@@ -93,7 +97,8 @@ def listar(db: Session = Depends(get_db)):
             u[0] += n
             u[1] = max(u[1], emp)
     por_servico = db.scalar(select(func.count(Empresa.id)).where(Empresa.tributacao_anexo == "servico", Empresa.ativa.is_(True))) or 0
-    return {"servicos": [publico(s, *uso.get(s.codigo_tributacao, [0, 0]))
+    oficiais = ctribnac.mapa(db)
+    return {"servicos": [publico(s, *uso.get(s.codigo_tributacao, [0, 0]), oficial=s.codigo_tributacao in oficiais)
                          for s in db.scalars(select(Servico).order_by(Servico.codigo))],
             "empresas_por_servico": por_servico}
 
@@ -104,7 +109,7 @@ def criar(dados: DadosServico, db: Session = Depends(get_db)):
     _aplicar(db, s, dados)
     db.add(s)
     db.commit()
-    return publico(s)
+    return publico(s, oficial=bool(ctribnac.descricao(db, s.codigo_tributacao)))
 
 
 @router.put("/{sid}")
@@ -114,7 +119,7 @@ def alterar(sid: int, dados: DadosServico, db: Session = Depends(get_db)):
         raise HTTPException(404, "Serviço não encontrado")
     _aplicar(db, s, dados)
     db.commit()
-    return publico(s)
+    return publico(s, oficial=bool(ctribnac.descricao(db, s.codigo_tributacao)))
 
 
 @router.delete("/{sid}")
