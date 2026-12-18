@@ -209,3 +209,54 @@ def test_etapa_registra_erro_e_auditoria_anexo_v(client):
     assert client.get(base + "/previa").json()["salva"]["erro_etapa"] == "transmitir"
     aud = {a["id"]: a for a in p["auditoria"]}
     assert "cnae" not in aud and aud["anexo_v"]["status"] in ("ok", "erro")
+
+
+def _wsdl(nome):
+    raiz = etree.parse(str(Path(__file__).parent / "xsd_esocial" / nome)).getroot()
+    acao = next(raiz.iter("{http://schemas.xmlsoap.org/wsdl/soap/}operation")).get("soapAction")
+    return acao, raiz.get("targetNamespace")
+
+
+def test_soap_igual_ao_wsdl_oficial():
+    """v0.15.1: SOAPAction e namespace do corpo iguais aos WSDL do e-Social (a consulta com
+    v1_0_0 dava HTTP 500 "ContractFilter mismatch")."""
+    pedidos = []
+
+    def h(req):
+        pedidos.append(req)
+        return httpx.Response(200, content=_soap(
+            f'<eSocial xmlns="{NS_RET_PROC}"><retornoProcessamentoLoteEventos><status><cdResposta>101</cdResposta>'
+            f"<descResposta>Aguardando</descResposta></status></retornoProcessamentoLoteEventos></eSocial>"))
+    cli = envio.ClienteEnvio(None, 2, transport=httpx.MockTransport(h))
+    assert cli.consultar("1.2.202612.0000000000000000001").aguardando
+    acao, ns = _wsdl("WsConsultarLoteEventos-v1_1_0.wsdl")
+    assert pedidos[0].headers["SOAPAction"] == f'"{acao}"'
+    corpo = etree.fromstring(pedidos[0].content)
+    assert next(corpo.iter("{%s}ConsultarLoteEventos" % ns)) is not None
+    assert next(corpo.iter("{%s}consulta" % ns)) is not None
+    assert next(corpo.iter("{%s}protocoloEnvio" % envio.NS_CONSULTA)).text == "1.2.202612.0000000000000000001"
+    assert str(pedidos[0].url) == envio.URL_CONSULTA[2]
+    acao, ns = _wsdl("WsEnviarLoteEventos-v1_1_0.wsdl")
+    assert envio.ACAO_ENVIO == acao and envio.NS_SRV_ENVIO == ns
+
+
+def test_falha_na_consulta_aparece_no_quadro(client, monkeypatch):
+    login(client)
+    e = _preparar(client)
+    falso = ESocialFalso()
+
+    def h(req):
+        if "ConsultarLoteEventos" in req.headers["SOAPAction"]:
+            return httpx.Response(500, content=b"<s:Envelope><s:Body><s:Fault><faultstring>ContractFilter mismatch</faultstring></s:Fault></s:Body></s:Envelope>")
+        return falso(req)
+    _simular(monkeypatch, h)
+    assert _enviar(client, 1, e["id"])["enviados"] == 1
+    c = client.post("/api/trabalhista/fases/consultar", json={}).json()
+    assert c["erro"] == 1 and "ContractFilter" in c["mensagens"][0]
+    f = _fases(client, e["id"])["1"]
+    assert f["status"] == "erro" and "ContractFilter" in f["texto"] and f["lote"]["erro_consulta"]
+    # a consulta seguinte dá certo e limpa o erro
+    _simular(monkeypatch, falso)
+    assert client.post("/api/trabalhista/fases/consultar", json={}).json()["processado"] == 1
+    f = _fases(client, e["id"])["1"]
+    assert f["lote"]["erro_consulta"] is None and f["status"] == "pronto"
