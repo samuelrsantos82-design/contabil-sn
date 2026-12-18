@@ -56,9 +56,9 @@ export default function Layout() {
   const itens: Item[] = [
     { para: "/", rotulo: "Painel", icone: LayoutDashboard, grupo: "Painel/Alerta", descricao: "Esteira de entregas da competência" },
     { para: "/alertas", rotulo: "Alerta", icone: TriangleAlert, grupo: "Painel/Alerta", descricao: "Riscos e pendências antes do fechamento", selo: totalAlertas },
+    { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Ano todo por empresa: recibo, declaração, extrato e DAS" },
     { para: "/notas", rotulo: "Notas Fiscais", icone: FileText, grupo: "Tributário", descricao: "Importar e conferir NFS-e" },
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Tributário", descricao: "PGDAS-D e geração do DAS" },
-    { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Ano todo por empresa: recibo, declaração, extrato e DAS" },
     { para: "/defis", rotulo: "Defis", icone: FileSpreadsheet, grupo: "Tributário", descricao: "Declaração anual do Simples (DEFIS) pelo Integra Contador" },
     { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
     { para: "/esocial", rotulo: "Radar e-Social", icone: Radar, grupo: "Trabalhista", descricao: "Acompanhamento mensal: S-1200, S-1210, S-1299 (fechamento) e DCTFWeb" },

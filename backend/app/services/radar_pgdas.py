@@ -91,7 +91,8 @@ def periodos_do_ano(resp: dict) -> dict[date, dict]:
         if not comp:
             continue
         info = res.setdefault(comp, {"numero_declaracao": None, "transmitida_em": None,
-                                     "numero_das": None, "das_pago": None, "das_em": None})
+                                     "numero_das": None, "das_pago": None, "das_em": None,
+                                     "original_em": None, "malha": None})
         for op in p.get("operacoes") or []:
             if not isinstance(op, dict):
                 continue
@@ -101,6 +102,11 @@ def periodos_do_ano(resp: dict) -> dict[date, dict]:
                 if info["transmitida_em"] is None or (quando and quando >= info["transmitida_em"]):
                     info["transmitida_em"] = quando or info["transmitida_em"]
                     info["numero_declaracao"] = d.get("numeroDeclaracao") or info["numero_declaracao"]
+                    # v0.17.5: malha da última declaração (null = fora da malha)
+                    info["malha"] = (str(d.get("malha")).strip() or None) if d.get("malha") else None
+                # v0.17.5: a multa por atraso (MAED) conta pela entrega da primeira declaração do período
+                if quando and (info["original_em"] is None or quando < info["original_em"]):
+                    info["original_em"] = quando
             das = op.get("indiceDas")
             if isinstance(das, dict) and das.get("numeroDas"):
                 quando = data_hora(das.get("datahoraEmissaoDas") or das.get("dataHoraEmissaoDas"))

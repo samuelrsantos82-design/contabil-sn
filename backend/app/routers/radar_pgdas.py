@@ -15,6 +15,7 @@ from ..db import get_db
 from ..models import Apuracao, DocumentoPgdas, Empresa, RadarPgdas, cliente_na_competencia, utc
 from ..security import usuario_atual
 from ..services import radar_pgdas as rp
+from ..services.datas_pagamento import prazo_pgdas
 from ..services.integra_contador import ErroIntegra
 
 router = APIRouter(prefix="/api/radar-pgdas", tags=["radar-pgdas"], dependencies=[Depends(usuario_atual)])
@@ -76,7 +77,22 @@ def _celula(e: Empresa, m: date, radar: dict, apur: dict, docs: dict) -> dict:
         "documentos": documentos,
         # v0.14.0: bolinha verde = declaração transmitida (há documentos para baixar)
         "transmitida": bool(transmitida or transmitida_sistema or any(documentos.values())),
+        **_alertas(m, (r and utc(r.original_em)) or transmitida, r and r.malha),
     }
+
+
+MAED_DESDE = date(2026, 1, 1)  # novas regras da multa por atraso do PGDAS-D (entregas a partir de 2026)
+MALHA_ALERTA = ("retida", "intimada", "rejeitada")
+
+
+def _alertas(m: date, entregue_em, malha: str | None) -> dict:
+    """v0.17.5: multa por atraso (declaração entregue depois do prazo, a partir de 2026) e malha."""
+    prazo = prazo_pgdas(m)
+    entregue = entregue_em.astimezone(rp.BRASILIA).date() if entregue_em else None
+    multa = bool(entregue and entregue >= MAED_DESDE and entregue > prazo)
+    return {"prazo": prazo.isoformat(), "multa_atraso": multa,
+            "entregue_em": entregue.isoformat() if entregue else None,
+            "malha": malha, "em_malha": bool(malha and any(x in malha.lower() for x in MALHA_ALERTA))}
 
 
 @router.get("")
@@ -146,6 +162,10 @@ def consultar_ano(db: Session, cli, e: Empresa, ano: int) -> dict[date, dict]:
             r.numero_declaracao = str(info["numero_declaracao"])
         if info["numero_das"]:
             r.numero_das, r.das_pago = info["numero_das"], info["das_pago"]
+        if info.get("transmitida_em"):
+            r.malha = info.get("malha")
+        if info.get("original_em"):
+            r.original_em = info["original_em"]
     db.commit()
     return periodos
 

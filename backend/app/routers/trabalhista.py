@@ -2,7 +2,7 @@
 eventos do e-Social (geração do XML e importação de cadastros que já estão no e-Social)."""
 import io
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -15,7 +15,7 @@ from ..db import get_db
 from ..models import (Certificado, Empresa, EmpresaSocio, EsocialEvento, EsocialLotacao, EsocialLote, EsocialRubrica,
                       ProLabore, na_competencia, utc)
 from ..security import decifra, somente_admin, usuario_atual
-from ..services.datas_pagamento import data_pagamento
+from ..services.datas_pagamento import data_pagamento, prazo_dctfweb
 from ..services import esocial_config
 from ..services import esocial_envio as envio
 from ..services import esocial_eventos as ev
@@ -1055,6 +1055,18 @@ def linha_radar(db: Session, e: Empresa, comp: date, hoje: date, prazo: date, si
         dctf = _celula("enviado", "Será transmitida quando o e-Social aceitar o fechamento")
     else:
         dctf = _celula("sem", "Ainda não transmitida: vai junto com o fechamento se marcar \"Transmitir a DCTFWeb\"")
+    # v0.17.5: multa por atraso (MAED) da DCTFWeb: transmitida (no fechamento) depois do prazo
+    prazo_d = prazo_dctfweb(comp)
+    dctf["prazo"] = prazo_d.isoformat()
+    dctf["multa_atraso"] = False
+    if dctf["status"] == "transmitida":
+        quando = utc(u.processado_em or u.enviado_em) if (u.processado_em or u.enviado_em) else None
+        if quando:
+            dia = quando.astimezone(timezone(timedelta(hours=-3))).date()
+            dctf["transmitida_em"] = dia.isoformat()
+            if dia > prazo_d:
+                dctf["multa_atraso"] = True
+                dctf["texto"] += f". Transmitida em {dia:%d/%m/%Y}, depois do prazo ({prazo_d:%d/%m/%Y}): gera multa por atraso (MAED)"
     cols["DCTFWEB"] = dctf
     return {"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
             "colunas": cols, "pode_fechar": motivo is None, "motivo": motivo,

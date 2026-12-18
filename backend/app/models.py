@@ -480,6 +480,10 @@ class RadarPgdas(Base):
     # v0.14.0: a última tentativa de gerar o DAS ficou sem resposta (504/timeout). O DAS pode
     # ter sido emitido na Receita; um novo pedido só com confirmação, para não duplicar.
     das_pendente_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v0.17.5: data da declaração original (MAED) e situação da malha da última declaração
+    # (Retida em Malha, Liberada, Intimada, Rejeitada; vazio = fora da malha)
+    original_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    malha: Mapped[str | None] = mapped_column(String(30))
 
 
 class DocumentoPgdas(Base):
