@@ -198,3 +198,61 @@ def test_s2300_rejeitado_reenvia_com_estabelecimento(client, monkeypatch):
     assert st["situacao"] == "aceito"
     xml = client.get(f"/api/trabalhista/eventos/xml/{st['xml_id']}").text
     assert "<localTrabGeral><tpInsc>1</tpInsc><nrInsc>11222333000181</nrInsc></localTrabGeral>" in xml
+
+
+def test_alteracao_pro_labore_s2306_e_status_de_rubricas_e_lotacoes(client, monkeypatch):
+    """v0.17.3: Alteração Pró-labore (um sócio ou em lote), S-2306 válido no XSD, valor vigente por competência,
+    e o status do e-Social nas Rubricas (S-1010) e na Lotação Tributária (S-1020)."""
+    from tests.test_trabalhista import validar_xsd
+    login(client)
+    e = _preparar(client)
+    falso = ESocialFalso()
+    _simular(monkeypatch, falso)
+    rub = client.get("/api/trabalhista/rubricas").json()
+    assert all(x["status"][0]["situacao"] == "pronto" for x in rub)
+    for f in (1, 1):
+        _enviar(client, f, e["id"])
+        client.post("/api/trabalhista/fases/consultar", json={})
+    rub = client.get("/api/trabalhista/rubricas").json()
+    assert all(x["status"][0]["situacao"] == "aceito" and x["status"][0]["recibo"] for x in rub)
+    lot = client.get("/api/trabalhista/lotacoes").json()
+    assert lot[0]["status"]["situacao"] == "aceito"
+
+    sid = _cad(client)["linhas"][0]["socio_id"]
+    # regras
+    r = client.post("/api/trabalhista/pro-labore/alteracoes", json={"socio_ids": [sid], "valor": "0", "data": "2026-12-01"})
+    assert r.status_code == 400
+    r = client.post("/api/trabalhista/pro-labore/alteracoes", json={"socio_ids": [sid], "valor": "7000", "data": "2023-01-01"}).json()
+    assert not r["criadas"] and "início" in r["erros"][0]
+    r = client.post("/api/trabalhista/pro-labore/alteracoes", json={"socio_ids": [sid], "valor": "7000.00", "data": "2026-12-01"}).json()
+    assert len(r["criadas"]) == 1, r
+    aid = r["criadas"][0]["id"]
+    # o cálculo de 11/2026 continua com 6000; o de 12/2026 usa 7000
+    f11 = client.get("/api/trabalhista/folha", params={"competencia": "2026-11"}).json()["linhas"][0]
+    f12 = client.get("/api/trabalhista/folha", params={"competencia": "2026-12"}).json()["linhas"][0]
+    assert f11["valor"] == "6000.00" and f12["valor"] == "7000.00"
+    alt = client.get("/api/trabalhista/pro-labore/alteracoes").json()["linhas"][0]
+    assert alt["valor"] == "7000.00" and alt["alteracoes"][0]["status"]["situacao"] == "pronto"
+    # sem S-2300 aceito não envia
+    r = client.post("/api/trabalhista/pro-labore/alteracoes/enviar", json={"ids": [aid]}).json()
+    assert r["erros"] == 1 and "S-2300" in r["resultados"][0]["mensagem"]
+    client.post("/api/trabalhista/pro-labore/s2300/enviar", json={"empresas": [e["id"]]})
+    client.post("/api/trabalhista/fases/consultar", json={})
+    r = client.post("/api/trabalhista/pro-labore/alteracoes/enviar", json={"ids": [aid]}).json()
+    assert r["enviados"] == 1, r
+    client.post("/api/trabalhista/fases/consultar", json={})
+    st = client.get("/api/trabalhista/pro-labore/alteracoes").json()["linhas"][0]["alteracoes"][0]["status"]
+    assert st["situacao"] == "aceito"
+    xml = client.get(f"/api/trabalhista/eventos/xml/{st['xml_id']}").content
+    validar_xsd("S-2306", xml)
+    assert b"<dtAlteracao>2026-12-01</dtAlteracao>" in xml and b"<vrSalFx>7000.00</vrSalFx>" in xml
+    assert b"<localTrabGeral>" in xml
+    # enviada não pode ser excluída
+    assert client.delete(f"/api/trabalhista/pro-labore/alteracoes/{aid}").status_code == 400
+    # lote: nova alteração para o mesmo sócio; data anterior à última é recusada
+    r = client.post("/api/trabalhista/pro-labore/alteracoes", json={"socio_ids": [sid, sid], "valor": "7500", "data": "2026-11-15"}).json()
+    assert not r["criadas"] and "depois" in r["erros"][0]
+    r = client.post("/api/trabalhista/pro-labore/alteracoes", json={"socio_ids": [sid], "valor": "7500", "data": "2027-01-01"}).json()
+    aid2 = r["criadas"][0]["id"]
+    assert client.delete(f"/api/trabalhista/pro-labore/alteracoes/{aid2}").status_code == 200
+    assert client.get("/api/trabalhista/pro-labore/alteracoes").json()["linhas"][0]["valor"] == "7000.00"

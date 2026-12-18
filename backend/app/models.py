@@ -245,6 +245,18 @@ class ProLabore(Base):
     gerado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
+class AlteracaoProLabore(Base):
+    """v0.17.3: alteração do valor do pró-labore de um sócio a partir de uma data (S-2306 no e-Social)."""
+    __tablename__ = "alteracoes_pro_labore"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    socio_id: Mapped[int] = mapped_column(ForeignKey("empresa_socios.id", ondelete="CASCADE"), index=True)
+    data: Mapped[date] = mapped_column(Date)  # dtAlteracao
+    valor_anterior: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    valor_novo: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
 class EsocialEvento(Base):
     """v0.13.0: XML de evento do e-Social gerado pelo sistema (ou importado do e-Social)."""
     __tablename__ = "esocial_eventos"

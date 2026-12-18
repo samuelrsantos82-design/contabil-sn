@@ -1,12 +1,16 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Loader2, Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import { api } from "../api";
+import { useApp } from "../contexto";
 import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { SeloEsocial, STATUS_ESOCIAL, Situacao, StatusEvento } from "../components/StatusEsocial";
 
 export type Rubrica = {
   id?: number; codigo: string; tabela: string; descricao: string; natureza: string; tipo: number; inc_cp: string; inc_irrf: string; inc_fgts: string;
   papel: string | null; inicio_validade: string; observacao: string | null; ativa: boolean;
+  status?: (StatusEvento & { empresa_id: number; codigo: string | null; razao_social: string })[];
 };
+const ORDEM: Situacao[] = ["rejeitado", "pendente", "pronto", "enviado", "aceito"];
 const NOVA: Rubrica = { codigo: "", tabela: "CONTSN", descricao: "", natureza: "", tipo: 1, inc_cp: "00", inc_irrf: "9", inc_fgts: "00", papel: null,
   inicio_validade: "2021-05", observacao: null, ativa: true };
 const TIPOS: Record<number, string> = { 1: "Provento", 2: "Desconto", 3: "Informativa", 4: "Informativa dedutora" };
@@ -26,6 +30,9 @@ export default function Rubricas() {
   const [form, setForm] = useState<Rubrica | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [remover, setRemover] = useState<Rubrica | null>(null);
+  const [vendo, setVendo] = useState<Rubrica | null>(null);
+  const { naSelecao } = useApp();
+  const doFiltro = (r: Rubrica) => (r.status ?? []).filter((x) => naSelecao(x.empresa_id));
 
   const carregar = () => api.get<Rubrica[]>("/api/trabalhista/rubricas").then(setLista);
   useEffect(() => { carregar(); }, []);
@@ -76,7 +83,7 @@ export default function Rubricas() {
           : (
             <div className="overflow-x-auto">
               <table className="tabela">
-                <thead><tr><th>Código</th><th>Tabela</th><th>Descrição</th><th>Natureza</th><th>Tipo</th><th>INSS</th><th>IRRF</th><th>FGTS</th><th>Função</th><th>Início</th><th className="w-20" /></tr></thead>
+                <thead><tr><th>Código</th><th>Tabela</th><th>Descrição</th><th>Natureza</th><th>Tipo</th><th>INSS</th><th>IRRF</th><th>FGTS</th><th>Função</th><th>Início</th><th>Status e-Social</th><th className="w-20" /></tr></thead>
                 <tbody>
                   {lista.map((r) => (
                     <tr key={r.id} className={r.ativa ? "" : "opacity-50"}>
@@ -88,6 +95,7 @@ export default function Rubricas() {
                       <td className="font-mono text-xs">{r.inc_cp}</td><td className="font-mono text-xs">{r.inc_irrf}</td><td className="font-mono text-xs">{r.inc_fgts}</td>
                       <td>{r.papel ? <Selo cor="azul">{PAPEIS[r.papel]}</Selo> : "—"}</td>
                       <td className="tabular-nums">{r.inicio_validade.split("-").reverse().join("/")}</td>
+                      <td><ResumoStatus itens={doFiltro(r)} onClick={() => setVendo(r)} /></td>
                       <td className="whitespace-nowrap pr-4 text-right">
                         <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-marca-600" title="Editar" onClick={() => setForm({ ...r })}><Pencil className="h-4 w-4" /></button>
                         <button className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600" title="Excluir" onClick={() => setRemover(r)}><Trash2 className="h-4 w-4" /></button>
@@ -136,6 +144,29 @@ export default function Rubricas() {
         )}
       </Modal>
 
+      <Modal aberto={!!vendo} titulo={`Status no e-Social: ${vendo?.codigo} · ${vendo?.descricao}`} onFechar={() => setVendo(null)} largura="max-w-3xl">
+        {vendo && (
+          <>
+            <p className="mb-3 text-sm text-slate-500">S-1010 desta rubrica em cada empresa do filtro. O envio é feito em Eventos e-Social, na Fase 1.</p>
+            <div className="max-h-[60vh] overflow-y-auto">
+              <table className="tabela">
+                <thead><tr><th>Empresa</th><th>Status</th><th>Recibo</th></tr></thead>
+                <tbody>
+                  {[...doFiltro(vendo)].sort((a, b) => ORDEM.indexOf(a.situacao) - ORDEM.indexOf(b.situacao)).map((x) => (
+                    <tr key={x.empresa_id}>
+                      <td className="font-medium"><span className="mr-1 font-mono text-xs text-slate-400">{x.codigo}</span>{x.razao_social}</td>
+                      <td><SeloEsocial st={x} /></td>
+                      <td className="font-mono text-[11px] text-slate-500">{x.recibo ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-5 flex justify-end"><Botao variante="secundario" onClick={() => setVendo(null)}>Fechar</Botao></div>
+          </>
+        )}
+      </Modal>
+
       <Modal aberto={!!remover} titulo="Excluir rubrica?" onFechar={() => setRemover(null)}>
         <p className="text-sm text-slate-600">A rubrica <b>{remover?.codigo} · {remover?.descricao}</b> será excluída do sistema. Se ela já foi enviada ao e-Social, a exclusão lá é feita à parte.</p>
         <div className="mt-6 flex justify-end gap-2">
@@ -144,5 +175,20 @@ export default function Rubricas() {
         </div>
       </Modal>
     </>
+  );
+}
+
+/** Resumo do S-1010 nas empresas do filtro: um selo quando todas estão iguais, senão a contagem por situação. */
+function ResumoStatus({ itens, onClick }: { itens: StatusEvento[]; onClick: () => void }) {
+  if (itens.length === 0) return <span className="text-slate-400">—</span>;
+  const cont: Partial<Record<Situacao, number>> = {};
+  for (const x of itens) cont[x.situacao] = (cont[x.situacao] ?? 0) + 1;
+  const chaves = ORDEM.filter((k) => cont[k]);
+  return (
+    <button type="button" onClick={onClick} className="flex flex-col items-start gap-0.5 rounded-lg p-0.5 text-left hover:bg-slate-50" title="Ver por empresa">
+      {itens.length === 1 ? <SeloEsocial st={itens[0]} />
+        : chaves.length === 1 ? <Selo cor={STATUS_ESOCIAL[chaves[0]][1]}>{STATUS_ESOCIAL[chaves[0]][0]} ({itens.length})</Selo>
+        : chaves.map((k) => <Selo key={k} cor={STATUS_ESOCIAL[k][1]}>{STATUS_ESOCIAL[k][0]}: {cont[k]}</Selo>)}
+    </button>
   );
 }

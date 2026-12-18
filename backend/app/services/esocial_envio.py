@@ -40,7 +40,7 @@ ACAO_CONSULTA = NS_SRV_CONSULTA + "/ServicoConsultarLoteEventos/ConsultarLoteEve
 MAX_EVENTOS = 50
 
 # Grupo do lote de cada evento (MOD: 1 tabelas, 2 não periódicos, 3 periódicos)
-GRUPO = {"S-1000": 1, "S-1005": 1, "S-1010": 1, "S-1020": 1, "S-2300": 2,
+GRUPO = {"S-1000": 1, "S-1005": 1, "S-1010": 1, "S-1020": 1, "S-2300": 2, "S-2306": 2,
          "S-1200": 3, "S-1210": 3, "S-1299": 3}
 # Fases do acompanhamento (Trabalhista > Eventos e-Social)
 FASES = {
@@ -51,6 +51,7 @@ FASES = {
         ["S-1200", "S-1210"]),
 }
 FASE_FECHAMENTO = 4  # lote do S-1299 (Radar e-Social > Fechar e-Social)
+FASE_ALTERACAO = 5  # v0.17.3: lote do S-2306 (Trabalhista > Alteração Pró-labore)
 FASE_DO_TIPO = {t: f for f, (_, _, tipos) in FASES.items() for t in tipos}
 # Dentro da fase, um evento só vai depois que estes estiverem aceitos no e-Social
 DEPENDE = {"S-1005": ["S-1000"], "S-1010": ["S-1000"], "S-1020": ["S-1000"], "S-1299": ["S-1200", "S-1210"]}
