@@ -6,7 +6,8 @@
   ou o desconto simplificado mensal, o que for melhor para o sócio, e a redução
   da Lei 15.270/2025 (a partir de 2026) para rendimentos até R$ 7.350,00.
 
-Os valores ficam numa tabela por ano: ao virar o ano, acrescente a linha nova.
+v0.16.0: os valores vêm de Trabalhista > Tabelas de Cálculo (INSS e IRRF por vigência,
+services/tabelas_calculo.py). PARAMETROS abaixo só vale quando não há tabela cadastrada.
 """
 from dataclasses import dataclass
 from datetime import date
@@ -30,6 +31,7 @@ class Parametros:
     limite_reducao: Decimal | None = None
     reducao_a: Decimal | None = None
     reducao_b: Decimal | None = None
+    aliquota_inss: Decimal = D("0.11")  # contribuinte individual (sócio), até o teto
 
 
 PARAMETROS: dict[int, Parametros] = {
@@ -75,14 +77,14 @@ class Calculo:
     avisos: list[str]
 
 
-def calcular(valor: Decimal, comp: date, dependentes: int = 0) -> Calculo:
-    p = parametros(comp)
+def calcular(valor: Decimal, comp: date, dependentes: int = 0, p: Parametros | None = None) -> Calculo:
+    p = p or parametros(comp)
     valor = _r(D(valor))
     avisos = []
     if valor < p.salario_minimo:
         avisos.append(f"Pró-labore abaixo do salário mínimo (R$ {p.salario_minimo}): o INSS mínimo é sobre o salário mínimo.")
     base_inss = min(valor, p.teto_inss)
-    inss = _r(base_inss * D("0.11"))
+    inss = _r(base_inss * p.aliquota_inss)
     legal = inss + p.deducao_dependente * max(dependentes, 0)
     if p.desconto_simplificado > legal:
         base_irrf, deducao = valor - p.desconto_simplificado, "simplificado"

@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity, Bell, Briefcase, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Tags, TriangleAlert, UserRoundCheck, Users,
+  Activity, Bell, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
@@ -60,12 +60,13 @@ export default function Layout() {
     { para: "/radar-pgdas", rotulo: "Radar PGDAS", icone: Radar, grupo: "Tributário", descricao: "Ano todo por empresa: recibo, declaração, extrato e DAS" },
     { para: "/defis", rotulo: "Defis", icone: FileSpreadsheet, grupo: "Tributário", descricao: "Declaração anual do Simples (DEFIS) pelo Integra Contador" },
     { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
-    { para: "/esocial", rotulo: "e-Social", icone: Briefcase, grupo: "Trabalhista", descricao: "Folha por competência" },
+    { para: "/esocial", rotulo: "Radar e-Social", icone: Radar, grupo: "Trabalhista", descricao: "Acompanhamento mensal: S-1200, S-1210, S-1299 (fechamento) e DCTFWeb" },
     { para: "/trabalhista/pro-labore", rotulo: "Cadastro Pró-labore", icone: HandCoins, grupo: "Trabalhista", descricao: "Sócios com pró-labore e último gerado" },
     { para: "/trabalhista/alteracao-pro-labore", rotulo: "Alteração Pró-labore", icone: FilePen, grupo: "Trabalhista", descricao: "Em breve" },
     { para: "/trabalhista/eventos", rotulo: "Eventos e-Social", icone: FileCode, grupo: "Trabalhista", descricao: "XML dos eventos e importação do e-Social" },
     { para: "/trabalhista/rubricas", rotulo: "Rubricas", icone: Receipt, grupo: "Trabalhista", descricao: "Tabela de rubricas (S-1010)" },
     { para: "/trabalhista/lotacoes", rotulo: "Lotação Tributária", icone: Layers, grupo: "Trabalhista", descricao: "FPAS e terceiros (S-1020)" },
+    { para: "/trabalhista/tabelas-calculo", rotulo: "Tabelas de Cálculo", icone: Table2, grupo: "Trabalhista", descricao: "INSS e Imposto de Renda do pró-labore" },
     { para: "/contabil/plano-de-contas", rotulo: "Plano de Contas", icone: ListTree, grupo: "Contábil", descricao: "Em breve" },
     { para: "/contabil/configuracao", rotulo: "Configuração Contábil", icone: SlidersHorizontal, grupo: "Contábil", descricao: "Em breve" },
     { para: "/contabil/balancete", rotulo: "Balancete", icone: Scale, grupo: "Contábil", descricao: "Em breve" },

@@ -46,8 +46,11 @@ GRUPO = {"S-1000": 1, "S-1005": 1, "S-1010": 1, "S-1020": 1, "S-2300": 2,
 FASES = {
     1: ("Fase 1 · S-1000 - Eventos", "Empregador, estabelecimento, rubricas e lotação", ["S-1000", "S-1005", "S-1010", "S-1020"]),
     2: ("Fase 2 · S-2000 - Eventos", "Sócios com pró-labore (trabalhador sem vínculo)", ["S-2300"]),
-    3: ("Fase 3 · Eventos Periódicos", "Remuneração, pagamento e fechamento do mês", ["S-1200", "S-1210", "S-1299"]),
+    # v0.16.0: o S-1299 saiu da Fase 3; o fechamento é pedido no Radar e-Social (com a opção da DCTFWeb)
+    3: ("Fase 3 · Eventos Periódicos", "Remuneração e pagamento do mês (o fechamento S-1299 é feito no Radar e-Social)",
+        ["S-1200", "S-1210"]),
 }
+FASE_FECHAMENTO = 4  # lote do S-1299 (Radar e-Social > Fechar e-Social)
 FASE_DO_TIPO = {t: f for f, (_, _, tipos) in FASES.items() for t in tipos}
 # Dentro da fase, um evento só vai depois que estes estiverem aceitos no e-Social
 DEPENDE = {"S-1005": ["S-1000"], "S-1010": ["S-1000"], "S-1020": ["S-1000"], "S-1299": ["S-1200", "S-1210"]}

@@ -14,7 +14,8 @@ import Certificados from "./pages/Certificados";
 import CnaePagina from "./pages/Cnae";
 import Usuarios from "./pages/Usuarios";
 import Configuracoes from "./pages/Configuracoes";
-import Esocial from "./pages/Esocial";
+import RadarEsocial from "./pages/RadarEsocial";
+import TabelasCalculo from "./pages/TabelasCalculo";
 import Alertas from "./pages/Alertas";
 import Relatorio from "./pages/Relatorio";
 import FatorR from "./pages/FatorR";
@@ -58,12 +59,13 @@ export default function App() {
                 <Route path="apuracao" element={<Apuracao />} />
                 <Route path="radar-pgdas" element={<RadarPgdas />} />
                 <Route path="defis" element={<Defis />} />
-                <Route path="esocial" element={<Esocial />} />
+                <Route path="esocial" element={<RadarEsocial />} />
                 <Route path="trabalhista/pro-labore" element={<ProLabore />} />
                 <Route path="trabalhista/alteracao-pro-labore" element={<EmBreve grupo="Trabalhista" titulo="Alteração Pró-labore" />} />
                 <Route path="trabalhista/lotacoes" element={<Lotacoes />} />
                 <Route path="trabalhista/rubricas" element={<Rubricas />} />
                 <Route path="trabalhista/eventos" element={<EventosEsocial />} />
+                <Route path="trabalhista/tabelas-calculo" element={<TabelasCalculo />} />
                 <Route path="alertas" element={<Alertas />} />
                 <Route path="relatorio" element={<Relatorio />} />
                 <Route path="fator-r" element={<FatorR />} />

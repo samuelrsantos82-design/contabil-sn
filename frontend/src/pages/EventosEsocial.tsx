@@ -168,7 +168,7 @@ export default function EventosEsocial() {
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="space-y-1">
               <p><b>Envio ao e-Social:</b> na aba <b>Acompanhamento do envio</b> o sistema assina e transmite os eventos pelo webservice (lote assíncrono com o certificado configurado em Configurações › e-Social) e consulta o retorno com o recibo ou o erro de cada evento. Aqui você ainda pode gerar e baixar os XML para conferir ou enviar por outro transmissor.</p>
-              <p><b>Ordem de envio:</b> Fase 1 (S-1000, depois S-1005, S-1010 e S-1020) → Fase 2 (S-2300) → Fase 3 (S-1200 e S-1210, depois S-1299). O ZIP já vem nessa ordem.</p>
+              <p><b>Ordem de envio:</b> Fase 1 (S-1000, depois S-1005, S-1010 e S-1020) → Fase 2 (S-2300) → Fase 3 (S-1200 e S-1210) → fechamento (S-1299, com a opção de transmitir a DCTFWeb) no Radar e-Social. O ZIP já vem nessa ordem.</p>
               <p><b>Importar do e-Social:</b> "Importar XML" lê o XML/ZIP baixado no portal ou por outro sistema. "Buscar no e-Social" usa o download cirúrgico com o certificado do escritório (S-1005, S-1010 e S-1020; até {dados.limite_diario} consultas por dia e nenhuma do dia 1 ao dia 7).</p>
             </div>
           </div>
