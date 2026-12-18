@@ -46,6 +46,20 @@ def init_db():
     _preparar_esocial(engine)
     if not tinha_servicos:
         _preparar_servicos(engine)
+    _carregar_ctribnac(engine)
+
+
+def _carregar_ctribnac(engine):
+    """v0.19.1: carrega a tabela cTribNac embutida e põe a descrição oficial nos serviços."""
+    from sqlalchemy.orm import Session
+
+    from .services.ctribnac import carregar_embutida
+    from .services.servicos import sincronizar_descricoes
+
+    with Session(engine) as db:
+        carregar_embutida(db)
+        sincronizar_descricoes(db)
+        db.commit()
 
 
 def _preparar_servicos(engine):

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Empresa, NotaFiscal, Servico
-from . import simples
+from . import ctribnac, simples
 
 ANEXOS = ("I", "II", "III", "IV", "V")
 
@@ -42,7 +42,8 @@ def registrar(db: Session, codigo_tributacao: str | None, descricao: str | None)
         return None
     s = db.scalar(select(Servico).where(Servico.codigo_tributacao == cod))
     if s is None:
-        desc = " ".join((descricao or "").split())[:400] or f"Serviço {formatar_codigo(cod)}"
+        # v0.19.1: a descrição vem da tabela cTribNac oficial; o texto da nota só se o código não estiver nela
+        desc = (ctribnac.descricao(db, cod) or " ".join((descricao or "").split()) or f"Serviço {formatar_codigo(cod)}")[:400]
         s = Servico(codigo=proximo_codigo(db), codigo_tributacao=cod, descricao=desc, origem="nota")
         db.add(s)
         db.flush()
@@ -69,6 +70,19 @@ def importar_das_notas(db: Session) -> int:
             registrar(db, c, desc)
     db.flush()
     return (db.scalar(select(func.count(Servico.id))) or 0) - antes
+
+
+def sincronizar_descricoes(db: Session) -> int:
+    """v0.19.1: troca a descrição dos serviços pela descrição oficial da tabela cTribNac."""
+    oficiais = ctribnac.mapa(db)
+    n = 0
+    for s in db.scalars(select(Servico)):
+        d = (oficiais.get(s.codigo_tributacao) or "")[:400]
+        if d and s.descricao != d:
+            s.descricao = d
+            n += 1
+    db.flush()
+    return n
 
 
 def mapa(db: Session) -> dict[str, Servico]:

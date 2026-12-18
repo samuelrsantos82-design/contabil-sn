@@ -15,6 +15,7 @@ from ..models import ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
 from ..services.nfse_adn import ErroADN, baixar_com_certificado, diagnosticar
 from ..services.nfse_parser import chave_cancelada, ler_nfse
+from ..services import ctribnac as ctrib
 from ..services import servicos as svc
 from ..services.tomadores import registrar, registrar_da_nota
 
@@ -153,12 +154,17 @@ async def importar_arquivos(eid: int, arquivos: list[UploadFile] = File(...), db
     return resumo
 
 
-def _publica(n: NotaFiscal):
+def _publica(n: NotaFiscal, oficiais: dict[str, str] | None = None):
+    """v0.19.1: descricao_servico mostra a descrição oficial da tabela cTribNac pelo código da nota;
+    o texto digitado na NFS-e fica em descricao_nf."""
+    oficial = (oficiais or {}).get(ctrib.normalizar(n.codigo_servico) or "")
     return {c: getattr(n, c) for c in ("id", "chave_acesso", "tipo", "numero", "data_emissao", "competencia",
                                        "prestador_doc", "prestador_nome", "tomador_doc", "tomador_nome",
                                        "codigo_servico", "descricao_servico", "valor_servico", "valor_iss",
                                        "iss_retido", "valor_liquido", "cancelada", "anexo")} | {
-        "manual": n.chave_acesso.startswith(PREFIXO_MANUAL)}
+        "manual": n.chave_acesso.startswith(PREFIXO_MANUAL),
+        "descricao_nf": n.descricao_servico, "descricao_oficial": bool(oficial)} | (
+        {"descricao_servico": oficial} if oficial else {})
 
 
 class _AnexosTela:
@@ -222,8 +228,9 @@ def listar(eid: int, competencia: str | None = None, tipo: str | None = None, in
     notas = _filtradas(db, eid, competencia, tipo, inicio, fim, empresas)
     validas = [n for n in notas if not n.cancelada]
     anexos = _AnexosTela(db)
+    oficiais = ctrib.mapa(db)
     return {
-        "notas": [_publica(n) | anexos(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
+        "notas": [_publica(n, oficiais) | anexos(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
                                              if not eid else {}) for n in notas],
         "totais": {
             "quantidade": len(notas),
@@ -253,11 +260,12 @@ def exportar(eid: int, competencia: str | None = None, tipo: str | None = None, 
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="4C1D95")
     anexos = _AnexosTela(db)
+    oficiais = ctrib.mapa(db)
     for n in notas:
         emi = n.data_emissao.replace(tzinfo=None) if n.data_emissao else None  # horário do XML (Brasília)
         ws.append([n.empresa.razao_social, n.empresa.cnpj, n.numero, emi, n.competencia.strftime("%m/%Y") if n.competencia else None,
                    n.prestador_nome if recebida else n.tomador_nome, n.prestador_doc if recebida else n.tomador_doc,
-                   n.codigo_servico, n.descricao_servico, float(n.valor_servico), float(n.valor_iss), "Sim" if n.iss_retido else "Não",
+                   n.codigo_servico, oficiais.get(ctrib.normalizar(n.codigo_servico) or "") or n.descricao_servico, float(n.valor_servico), float(n.valor_iss), "Sim" if n.iss_retido else "Não",
                    float(n.valor_liquido), anexos(n).get("anexo_exibe", ""), "Cancelada" if n.cancelada else "Normal", n.chave_acesso])
         ws.cell(ws.max_row, 4).number_format = "dd/mm/yyyy hh:mm"
         for col in (10, 11, 13):
@@ -317,7 +325,7 @@ def alterar_nota(nid: int, dados: AlteraNota, db: Session = Depends(get_db)):
         raise HTTPException(400, "Anexo inválido")
     n.anexo = dados.anexo
     db.commit()
-    return _publica(n) | _AnexosTela(db)(n)
+    return _publica(n, ctrib.mapa(db)) | _AnexosTela(db)(n)
 
 
 @router.get("/notas/{nid}/xml")

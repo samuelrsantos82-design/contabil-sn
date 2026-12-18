@@ -15,6 +15,9 @@ type Teste = {
 type Resp = { notas: Nota[]; totais: { quantidade: number; canceladas: number; valor_servico: string; valor_iss: string } };
 type Resumo = { nova: number; repetida: number; cancelada: number; ignorado: number; documentos?: number };
 
+/** v0.19.1: cTribNac 010701 -> 01.07.01 */
+const fmtCodServ = (c?: string) => { const d = (c ?? "").replace(/\D/g, ""); return d.length === 6 ? `${d.slice(0, 2)}.${d.slice(2, 4)}.${d.slice(4)}` : (c ?? ""); };
+
 export default function Notas() {
   const { empresa, empresasSel: empresas, todas, recarregarEmpresas, todasEmpresas, filtroEmpresas, naSelecao } = useApp();
   const eid = todas ? 0 : empresa?.id;
@@ -267,7 +270,7 @@ export default function Notas() {
                     <td className="whitespace-nowrap font-medium">{n.numero}{n.cancelada && <> <Selo cor="vermelho">cancelada</Selo></>}{n.manual && <> <Selo cor="azul">manual</Selo></>}</td>
                     <td>{fmtData(n.data_emissao)}</td>
                     <td><p className="max-w-56 truncate">{tipo === "emitida" ? n.tomador_nome : n.prestador_nome}</p><p className="font-mono text-xs text-slate-400">{fmtCnpj(tipo === "emitida" ? n.tomador_doc : n.prestador_doc)}</p></td>
-                    <td><p className="max-w-64 truncate" title={n.descricao_servico}>{n.descricao_servico}</p><p className="text-xs text-slate-400">{n.codigo_servico}</p></td>
+                    <td><p className="max-w-64 truncate" title={n.descricao_oficial ? `${n.descricao_servico}\n\nNa NFS-e: ${n.descricao_nf ?? "-"}` : n.descricao_servico}>{n.descricao_servico}</p><p className="font-mono text-xs text-slate-400">{fmtCodServ(n.codigo_servico)}{n.codigo_servico && !n.descricao_oficial && <span className="ml-1 font-sans text-amber-600">· fora da tabela cTribNac</span>}</p></td>
                     <td className="text-right font-medium tabular-nums">{brl(n.valor_servico)}</td>
                     <td>{n.iss_retido ? <Selo cor="amarelo">retido</Selo> : <span className="tabular-nums">{brl(n.valor_iss)}</span>}</td>
                     {tipo === "emitida" && (

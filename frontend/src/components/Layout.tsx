@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, Bell, Wallet, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness } from "lucide-react";
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness, BookOpenText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
 import { FiltroEmpresasTopo } from "./FiltroEmpresas";
@@ -80,6 +80,7 @@ export default function Layout() {
     { para: "/empresas", rotulo: "Empresas", icone: Building2, grupo: "Cadastros", descricao: "Clientes do escritório" },
     { para: "/contadores", rotulo: "Contadores", icone: UserRoundCheck, grupo: "Cadastros", descricao: "Contador responsável e CRC" },
     { para: "/cnae", rotulo: "CNAE", icone: Tags, grupo: "Cadastros", descricao: "Classificação para o Simples" },
+    { para: "/ctribnac", rotulo: "cTribNac da NFS-e", icone: BookOpenText, grupo: "Cadastros", descricao: "Códigos de tributação nacional e descrição oficial" },
     { para: "/certificados", rotulo: "Certificados", icone: KeyRound, grupo: "Cadastros", descricao: "Certificados A1" },
     ...(usuario?.admin ? [{ para: "/usuarios", rotulo: "Usuários", icone: Users, grupo: "Sistemas", descricao: "Acesso da equipe" }] : []),
     { para: "/configuracoes", rotulo: "Configurações", icone: Settings, grupo: "Sistemas", descricao: "Integrações e preferências" },
