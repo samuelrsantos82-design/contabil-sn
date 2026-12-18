@@ -133,7 +133,7 @@ export default function EventosEsocial() {
             return (
               <Cartao key={titulo} titulo={titulo} subtitulo={dica} semPadding>
                 {itens.length === 0 ? (
-                  <p className="px-5 py-4 text-sm text-slate-400">{tipos.includes("S-2300") ? 'Nenhum sócio com "Tem pró-labore?" = Sim.' : tipos.includes("S-1200") ? `Nenhum pró-labore gerado em ${fmtComp(comp)} (Trabalhista › Cadastro Pró-labore).` : "Nada a enviar."}</p>
+                  <p className="px-5 py-4 text-sm text-slate-400">{tipos.includes("S-2300") ? 'Nenhum sócio com "Tem pró-labore?" = Sim.' : tipos.includes("S-1200") ? `Nenhum pró-labore calculado em ${fmtComp(comp)} (Trabalhista › Cálculo Folha).` : "Nada a enviar."}</p>
                 ) : (
                   <table className="tabela">
                     <thead><tr><th className="w-24">Evento</th><th className="w-[32%]">Descrição</th><th className="w-[32%]">Situação</th><th>Último XML</th><th className="w-44" /></tr></thead>

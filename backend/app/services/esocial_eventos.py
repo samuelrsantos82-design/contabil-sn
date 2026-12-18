@@ -7,8 +7,8 @@ Eventos:
 - S-1010 Tabela de rubricas                  (Trabalhista > Rubricas)
 - S-1020 Lotações tributárias                (Trabalhista > Lotação Tributária)
 - S-2300 TSVE - início (sócio com pró-labore) (Quadro Societário)
-- S-1200 Remuneração (pró-labore do mês)     (Trabalhista > Cadastro Pró-labore)
-- S-1210 Pagamentos                          (Trabalhista > Cadastro Pró-labore)
+- S-1200 Remuneração (pró-labore do mês)     (Trabalhista > Cálculo Folha)
+- S-1210 Pagamentos                          (Trabalhista > Cálculo Folha)
 - S-1299 Fechamento dos eventos periódicos
 
 Cada função devolve o XML sem assinatura, ou levanta Pendencias com o que falta

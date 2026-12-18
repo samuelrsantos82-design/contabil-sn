@@ -901,7 +901,8 @@ def consultar_retornos(d: PedidoConsulta, db: Session = Depends(get_db)):
     finally:
         for c in clientes.values():
             c.close()
-    return {"lotes": len(lotes), **cont, "mensagens": mensagens}
+    fechados = processar_fechamentos_agendados(db)  # v0.17.0
+    return {"lotes": len(lotes), **cont, "mensagens": mensagens, "fechamentos": fechados}
 
 
 # ======================= Radar e-Social e fechamento S-1299 (v0.16.0) =======================
@@ -970,7 +971,7 @@ def regra_fechamento(e: Empresa, comp: date, sit: dict, hoje: date | None = None
     if u is not None and u.situacao == "enviado":
         return "Fechamento enviado, aguardando o retorno do e-Social (Consultar retornos)"
     if sit["socios_pl"] and not sit["tem_pl"]:
-        return f"Gere o pró-labore de {comp:%m/%Y} antes de fechar (Cadastro Pró-labore)"
+        return f"Calcule o pró-labore de {comp:%m/%Y} antes de fechar (Cálculo Folha)"
     faltam = [f"{x['tipo']} {x['descricao']}" for t in ("S-1200", "S-1210") for x in sit["estados"][t]
               if x["situacao"] != "aceito"]
     if faltam:
@@ -986,6 +987,49 @@ TEXTO_COLUNA = {"sem": "Sem evento nesta competência", "aceito": "Aceito pelo e
                 "rejeitado": "Rejeitado pelo e-Social: corrija e envie de novo", "nao_enviado": "Ainda não enviado"}
 
 
+def linha_radar(db: Session, e: Empresa, comp: date, hoje: date, prazo: date, sit: dict | None = None) -> dict:
+    """Colunas do Radar e-Social de uma empresa (S-1200, S-1210, S-1299 e DCTFWeb) e se pode fechar."""
+    sit = sit or _situacao_fechamento(db, e, comp)
+    cols = {}
+    for t in ("S-1200", "S-1210"):
+        st = _agrega(sit["estados"][t])
+        cols[t] = _celula(st, TEXTO_COLUNA[st], sit["estados"][t])
+    u = sit["ultimo"]
+    motivo = regra_fechamento(e, comp, sit, hoje)
+    u_json = None
+    if u is not None:
+        u_json = {"situacao": u.situacao, "recibo": u.recibo, "erro": u.desc_resposta if u.situacao == "rejeitado" else None,
+                  "cd_resposta": u.cd_resposta, "ocorrencias": _ocorr(u.ocorrencias), "trans_dctfweb": bool(u.trans_dctfweb),
+                  "enviado_em": utc(u.enviado_em) if u.enviado_em else None,
+                  "descricao": f"Fechamento {comp:%m/%Y}", "tipo": "S-1299", "referencia": f"{comp:%Y-%m}"}
+    if u is None:
+        st1299 = "aberto"
+        txt = "Aberto: pronto para fechar" if not motivo else f"Aberto. {motivo}"
+        if hoje > prazo:
+            st1299, txt = "atrasado", f"Prazo vencido em {prazo:%d/%m/%Y}. " + (motivo or "Pronto para fechar")
+    else:
+        st1299 = {"aceito": "aceito", "enviado": "enviado", "rejeitado": "rejeitado"}[u.situacao]
+        txt = {"aceito": "Competência fechada" + (f" · recibo {u.recibo}" if u.recibo else ""),
+               "enviado": "Fechamento enviado, aguardando o retorno",
+               "rejeitado": f"Fechamento rejeitado: {u.desc_resposta or ''}"}[u.situacao]
+    if u is None and fechamento_agendado(db, e.id, comp) is not None:
+        txt = "Fechamento automático agendado: vai quando o e-Social aceitar a remuneração e o pagamento"
+    cols["S-1299"] = _celula(st1299, txt, [u_json] if u_json else [])
+    if u is not None and u.situacao == "aceito":
+        dctf = _celula("transmitida", "Transmissão pedida no fechamento (transDCTFWeb): a Receita transmite a DCTFWeb") \
+            if u.trans_dctfweb else _celula("em_andamento", "DCTFWeb em andamento: o fechamento foi sem a transmissão; "
+                                                            "transmita no sistema DCTFWeb (e-CAC)")
+    elif u is not None and u.situacao == "enviado" and u.trans_dctfweb:
+        dctf = _celula("enviado", "Será transmitida quando o e-Social aceitar o fechamento")
+    else:
+        dctf = _celula("sem", "Ainda não transmitida: vai junto com o fechamento se marcar \"Transmitir a DCTFWeb\"")
+    cols["DCTFWEB"] = dctf
+    return {"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+            "colunas": cols, "pode_fechar": motivo is None, "motivo": motivo,
+            "dctfweb_obrigatoria": ev.trans_dctfweb_obrigatorio(e, comp),
+            "sem_movimento": not sit["tem_remun"] and not sit["tem_pgtos"]}
+
+
 @router.get("/radar")
 def radar_esocial(competencia: str, db: Session = Depends(get_db)):
     """Radar e-Social: uma linha por empresa com S-1200, S-1210, S-1299 e DCTFWeb da competência."""
@@ -993,46 +1037,72 @@ def radar_esocial(competencia: str, db: Session = Depends(get_db)):
     hoje = date.today()
     prazo = _prazo_fechamento(comp)
     q = select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.codigo, Empresa.razao_social)
-    linhas = []
-    for e in db.scalars(q):
-        sit = _situacao_fechamento(db, e, comp)
-        cols = {}
-        for t in ("S-1200", "S-1210"):
-            st = _agrega(sit["estados"][t])
-            cols[t] = _celula(st, TEXTO_COLUNA[st], sit["estados"][t])
-        u = sit["ultimo"]
-        motivo = regra_fechamento(e, comp, sit, hoje)
-        u_json = None
-        if u is not None:
-            u_json = {"situacao": u.situacao, "recibo": u.recibo, "erro": u.desc_resposta if u.situacao == "rejeitado" else None,
-                      "cd_resposta": u.cd_resposta, "ocorrencias": _ocorr(u.ocorrencias), "trans_dctfweb": bool(u.trans_dctfweb),
-                      "enviado_em": utc(u.enviado_em) if u.enviado_em else None,
-                      "descricao": f"Fechamento {comp:%m/%Y}", "tipo": "S-1299", "referencia": f"{comp:%Y-%m}"}
-        if u is None:
-            st1299 = "aberto"
-            txt = "Aberto: pronto para fechar" if not motivo else f"Aberto. {motivo}"
-            if hoje > prazo:
-                st1299, txt = "atrasado", f"Prazo vencido em {prazo:%d/%m/%Y}. " + (motivo or "Pronto para fechar")
-        else:
-            st1299 = {"aceito": "aceito", "enviado": "enviado", "rejeitado": "rejeitado"}[u.situacao]
-            txt = {"aceito": "Competência fechada" + (f" · recibo {u.recibo}" if u.recibo else ""),
-                   "enviado": "Fechamento enviado, aguardando o retorno",
-                   "rejeitado": f"Fechamento rejeitado: {u.desc_resposta or ''}"}[u.situacao]
-        cols["S-1299"] = _celula(st1299, txt, [u_json] if u_json else [])
-        if u is not None and u.situacao == "aceito":
-            dctf = _celula("transmitida", "Transmissão pedida no fechamento (transDCTFWeb): a Receita transmite a DCTFWeb") \
-                if u.trans_dctfweb else _celula("em_andamento", "DCTFWeb em andamento: o fechamento foi sem a transmissão; "
-                                                                "transmita no sistema DCTFWeb (e-CAC)")
-        elif u is not None and u.situacao == "enviado" and u.trans_dctfweb:
-            dctf = _celula("enviado", "Será transmitida quando o e-Social aceitar o fechamento")
-        else:
-            dctf = _celula("sem", "Ainda não transmitida: vai junto com o fechamento se marcar \"Transmitir a DCTFWeb\"")
-        cols["DCTFWEB"] = dctf
-        linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
-                       "colunas": cols, "pode_fechar": motivo is None, "motivo": motivo,
-                       "dctfweb_obrigatoria": ev.trans_dctfweb_obrigatorio(e, comp),
-                       "sem_movimento": not sit["tem_remun"] and not sit["tem_pgtos"]})
+    linhas = [linha_radar(db, e, comp, hoje, prazo) for e in db.scalars(q)]
     return {"competencia": competencia, "prazo": prazo.isoformat(), "config": esocial_config.ler(db), "empresas": linhas}
+
+
+# ---- v0.17.0: fechamento automático (Cálculo Folha > Enviar eventos) ----
+CHAVE_FECHAMENTO_AUTO = "fechamento_automatico"
+
+
+def _agenda(db: Session) -> dict:
+    import json
+    from ..services import configuracoes
+    try:
+        return json.loads(configuracoes.ler(db, CHAVE_FECHAMENTO_AUTO) or "{}")
+    except ValueError:
+        return {}
+
+
+def _gravar_agenda(db: Session, ag: dict):
+    import json
+    from ..services import configuracoes
+    configuracoes.gravar(db, CHAVE_FECHAMENTO_AUTO, json.dumps(ag))
+
+
+def fechamento_agendado(db: Session, eid: int, comp: date) -> bool | None:
+    """None = sem agendamento; True/False = agendado, com ou sem a DCTFWeb."""
+    return _agenda(db).get(f"{eid}|{comp:%Y-%m}")
+
+
+def agendar_fechamento(db: Session, eid: int, comp: date, dctfweb: bool | None):
+    ag = _agenda(db)
+    chave = f"{eid}|{comp:%Y-%m}"
+    if dctfweb is None:
+        ag.pop(chave, None)
+    else:
+        ag[chave] = bool(dctfweb)
+    _gravar_agenda(db, ag)
+
+
+def processar_fechamentos_agendados(db: Session) -> list[str]:
+    """Depois de consultar os retornos: fecha (S-1299) as competências agendadas cujos S-1200 e S-1210
+    já foram aceitos. Se algum foi rejeitado, desfaz o agendamento e avisa."""
+    msgs = []
+    for chave, dctf in list(_agenda(db).items()):
+        eid, mes = chave.split("|")
+        e = db.get(Empresa, int(eid))
+        comp = _comp(mes)
+        if not e:
+            agendar_fechamento(db, int(eid), comp, None)
+            continue
+        sit = _situacao_fechamento(db, e, comp)
+        estados = [x["situacao"] for t in ("S-1200", "S-1210") for x in sit["estados"][t]]
+        if "enviado" in estados:
+            continue  # ainda processando
+        agendar_fechamento(db, e.id, comp, None)
+        db.commit()
+        if "rejeitado" in estados:
+            msgs.append(f"{e.razao_social}: fechamento de {comp:%m/%Y} cancelado, há remuneração ou pagamento rejeitado")
+            continue
+        try:
+            r = _fechar(db, e, comp, dctf)
+            msgs.append(f"{e.razao_social}: {r['mensagem']}")
+        except HTTPException as ex:
+            db.rollback()
+            msgs.append(f"{e.razao_social}: fechamento de {comp:%m/%Y} não enviado: {ex.detail}")
+    db.commit()
+    return msgs
 
 
 class PedidoFechamento(BaseModel):

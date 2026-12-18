@@ -14,7 +14,7 @@ type SocioForm = DadosPessoais & { id?: number; chave: string; cpf: string; nome
 const CAMPOS_PESSOAIS: (keyof DadosPessoais)[] = ["cep", "logradouro", "numero", "complemento", "bairro", "municipio", "uf", "pais", "data_nascimento", "estado_civil", "raca_cor", "grau_instrucao",
   "sexo", "nome_social", "pais_nascimento", "pais_nacionalidade", "cod_municipio", "telefone", "email", "deficiencias", "esocial_categoria", "esocial_matricula", "esocial_inicio", "cbo", "cargo"];
 // Para gerar o S-2300 (e-Social) do sócio com pró-labore
-const OBRIGATORIOS_ESOCIAL: [keyof DadosPessoais, string][] = [["sexo", "Sexo"], ["logradouro", "Logradouro"], ["esocial_inicio", "Início do pró-labore"]];
+const OBRIGATORIOS_ESOCIAL: [keyof DadosPessoais, string][] = [["sexo", "Sexo"], ["logradouro", "Logradouro"]];
 const DEFICIENCIAS: [string, string][] = [["fisica", "Física"], ["visual", "Visual"], ["auditiva", "Auditiva"], ["mental", "Mental"], ["intelectual", "Intelectual"], ["reabilitado", "Reabilitado/readaptado"]];
 export const CLASS_TRIB: [string, string][] = [["01", "01 - Simples Nacional com tributação previdenciária substituída"], ["02", "02 - Simples Nacional com tributação previdenciária não substituída"],
   ["03", "03 - Simples Nacional com tributação previdenciária substituída e não substituída"], ["04", "04 - MEI"], ["99", "99 - Pessoas jurídicas em geral"]];
@@ -110,7 +110,6 @@ function errosQuadro(f: Form) {
   }
   for (const s of f.socios.filter((x) => x.tem_pro_labore)) {
     if (!s.cpf.trim()) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: informe o CPF (obrigatório para quem tem pró-labore).`);
-    if (!s.valor_pro_labore) erros.push(`Sócio ${s.nome.trim() || "sem nome"}: informe o valor do pró-labore.`);
   }
   const resp = f.socios.filter((s) => s.responsavel_legal).length;
   if (resp > 1) erros.push("Só pode haver um responsável legal. Marque apenas um sócio como \"Sim\".");
@@ -550,7 +549,7 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
         </div>
         <div className="col-span-2">
           <span className="label">Tem pró-labore?</span>
-          <SimNao valor={s.tem_pro_labore} onValor={(v) => { onMudar({ tem_pro_labore: v, esocial_categoria: v && !s.esocial_categoria ? "723" : s.esocial_categoria }); if (v) setAberto(true); }} />
+          <SimNao valor={s.tem_pro_labore} onValor={(v) => { onMudar({ tem_pro_labore: v, esocial_categoria: v && !s.esocial_categoria ? "723" : s.esocial_categoria }); }} />
         </div>
         <div className="col-span-2"><span className="label">Valor cotas</span><InputMoeda valor={s.cotas} onValor={(v) => onMudar({ cotas: v })} placeholder="0,00" /></div>
         <div className="col-span-1 text-right">
@@ -560,22 +559,9 @@ function CartaoSocio({ s, i, participacao, respDuplicado, onMudar, onRemover }: 
       </div>
 
       {s.tem_pro_labore && (
-        <div className="grid grid-cols-12 items-end gap-3 border-t border-emerald-100 bg-emerald-50/40 px-4 pt-3 pb-4">
-          <p className="col-span-12 -mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700"><HandCoins className="h-3.5 w-3.5" />Pró-labore (e-Social: trabalhador sem vínculo, S-2300)</p>
-          <div className="col-span-3"><span className="label">Valor do pró-labore *</span>
-            <InputMoeda valor={s.valor_pro_labore} onValor={(v) => onMudar({ valor_pro_labore: v })} placeholder="0,00" /></div>
-          <div className="col-span-3"><Campo rotulo="Início do pró-labore *"><input type="date" className={"input" + req(s.esocial_inicio)} value={s.esocial_inicio}
-            title="Data de início no e-Social (dtInicio do S-2300)" onChange={(e) => onMudar({ esocial_inicio: e.target.value })} /></Campo></div>
-          <div className="col-span-4"><Campo rotulo="Categoria e-Social">
-            <select className="input" value={s.esocial_categoria || "723"} onChange={(e) => onMudar({ esocial_categoria: e.target.value })}>
-              <option value="723">723 - Empresário, sócio</option><option value="721">721 - Diretor não empregado, com FGTS</option><option value="722">722 - Diretor não empregado, sem FGTS</option>
-            </select></Campo></div>
-          <div className="col-span-2"><Campo rotulo="Dependentes IR"><input type="number" min={0} max={99} className="input" value={s.dependentes_irrf}
-            onChange={(e) => onMudar({ dependentes_irrf: Math.max(0, Number(e.target.value) || 0) })} /></Campo></div>
-          <div className="col-span-3"><Campo rotulo="Matrícula"><input className="input" maxLength={30} placeholder="Opcional" value={s.esocial_matricula} onChange={(e) => onMudar({ esocial_matricula: e.target.value })} /></Campo></div>
-          <div className="col-span-2"><Campo rotulo="CBO"><input className="input" inputMode="numeric" maxLength={6} placeholder="Ex.: 121010" value={s.cbo} onChange={(e) => onMudar({ cbo: e.target.value.replace(/\D/g, "") })} /></Campo></div>
-          <div className="col-span-7"><Campo rotulo="Cargo"><input className="input" maxLength={100} value={s.cargo} placeholder="Ex.: Sócio administrador" onChange={(e) => onMudar({ cargo: e.target.value })} /></Campo></div>
-        </div>
+        <p className="flex items-center gap-1.5 border-t border-emerald-100 bg-emerald-50/40 px-4 py-2 text-xs text-emerald-700">
+          <HandCoins className="h-3.5 w-3.5" />Valor, início, categoria e demais dados do pró-labore ficam no menu <b>Trabalhista › Cadastro Pró-labore</b>.
+        </p>
       )}
 
       {aberto && (

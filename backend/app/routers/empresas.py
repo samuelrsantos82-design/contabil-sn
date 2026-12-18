@@ -263,8 +263,9 @@ def validar_quadro(socios: list[Socio], capital: Decimal | None) -> None:
         if s.tem_pro_labore:
             if not s.cpf:
                 raise HTTPException(400, f"Sócio {s.nome}: informe o CPF (obrigatório para quem tem pró-labore)")
-            if not s.valor_pro_labore or s.valor_pro_labore <= 0:
-                raise HTTPException(400, f"Sócio {s.nome}: informe o valor do pró-labore")
+            # v0.17.0: o valor e os dados do pró-labore ficam em Trabalhista > Cadastro Pró-labore
+            if s.valor_pro_labore is not None and s.valor_pro_labore < 0:
+                raise HTTPException(400, f"Sócio {s.nome}: o valor do pró-labore não pode ser negativo")
         if s.dependentes_irrf < 0:
             raise HTTPException(400, f"Sócio {s.nome}: dependentes não pode ser negativo")
     resp = [s for s in socios if s.responsavel_legal]

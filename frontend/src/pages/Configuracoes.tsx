@@ -143,7 +143,7 @@ function ConfigEsocial() {
             <li>Empresa › aba e-Social: início da validade, classificação tributária, CNAE preponderante, RAT e FAP (S-1000 e S-1005).</li>
             <li>Trabalhista › Rubricas e Lotação Tributária (S-1010 e S-1020).</li>
             <li>Sócios com pró-labore: CPF, nascimento, sexo, raça/cor, endereço, categoria e data de início (S-2300).</li>
-            <li>Pró-labore do mês gerado em Cadastro Pró-labore (S-1200, S-1210 e S-1299).</li>
+            <li>Pró-labore do mês calculado em Cálculo Folha (S-1200, S-1210 e S-1299).</li>
           </ul>
         </div>
         <div className="flex justify-end"><Botao type="submit">Salvar</Botao></div>
