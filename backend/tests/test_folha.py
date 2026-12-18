@@ -1,6 +1,7 @@
 """v0.17.0: Cadastro Pró-labore (dados e status do S-2300) e Cálculo Folha (cálculo, envio dos periódicos com
 fechamento agendado e DCTFWeb, holerite em PDF, recibo/DARF da DCTFWeb e download em lote)."""
 import base64
+from datetime import date
 import io
 import zipfile
 
@@ -146,3 +147,29 @@ def test_holerite_dctfweb_e_baixar_em_lote(client, monkeypatch):
     assert len(nomes) == 6 and len({n.split("/")[0] for n in nomes}) == 1
     assert nomes[0].startswith("Folha pró-labore 11-2026/")
     assert sum("Holerite" in n for n in nomes) == 2 and sum("DARF" in n for n in nomes) == 2
+
+
+def test_datas_de_pagamento_do_cadastro(client):
+    """v0.17.2: Data Pagamento Pró-labore e Data Pagamento Lucros (último dia ou 5º dia útil do mês seguinte)."""
+    from app.services.datas_pagamento import quinto_dia_util, ultimo_dia
+    # sábado conta, domingo e feriado nacional não
+    assert quinto_dia_util(date(2026, 11, 1)) == date(2026, 12, 5)  # 1/12 ter ... 5/12 sáb
+    assert quinto_dia_util(date(2026, 12, 1)) == date(2027, 1, 7)  # 1/1 feriado, 3/1 domingo
+    assert quinto_dia_util(date(2026, 3, 1)) == date(2026, 4, 7)  # 3/4 Sexta-feira Santa, 5/4 domingo
+    assert ultimo_dia(date(2028, 2, 1)) == date(2028, 2, 29)
+    login(client)
+    e = _preparar(client)
+    l = _cad(client)["linhas"][0]
+    assert l["pagamento_pro_labore"] == "ultimo_dia" and l["pagamento_lucros"] == "ultimo_dia"
+    base = {"valor": "6000.00", "inicio": l["inicio"], "categoria": "723"}
+    r = client.put(f"/api/trabalhista/pro-labore/socio/{l['socio_id']}", json={**base, "pagamento_pro_labore": "outro"})
+    assert r.status_code == 400
+    r = client.put(f"/api/trabalhista/pro-labore/socio/{l['socio_id']}",
+                   json={**base, "pagamento_pro_labore": "quinto_dia_util", "pagamento_lucros": "quinto_dia_util"})
+    assert r.status_code == 200
+    l = _cad(client)["linhas"][0]
+    assert l["pagamento_pro_labore"] == "quinto_dia_util" and l["pagamento_lucros"] == "quinto_dia_util"
+    # o cálculo sem data informada usa a regra do cadastro
+    client.post("/api/trabalhista/folha/calcular", json={"competencia": "2026-10", "socio_ids": [l["socio_id"]]})
+    f = client.get("/api/trabalhista/folha", params={"competencia": "2026-10"}).json()
+    assert f["linhas"][0]["data_pagamento"] == "2026-11-07"  # 1/11 domingo, 2/11 Finados, sábado 7/11 é o 5º

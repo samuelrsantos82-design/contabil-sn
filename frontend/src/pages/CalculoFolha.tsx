@@ -37,7 +37,6 @@ const DOCS: { tipo: TipoDoc; rotulo: string; icone: typeof FileText }[] = [
 const aceitaDctfweb = (comp: string) => comp >= "2021-10";
 const fmtDia = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
 const fmtDH = (d: string) => new Date(d.endsWith("Z") || d.includes("+") ? d : d + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-const ultimoDia = (comp: string) => { const [a, m] = comp.split("-").map(Number); return new Date(a, m, 0).toISOString().slice(0, 10); };
 
 function nomeDoArquivo(r: Response, padrao: string) {
   const cd = r.headers.get("Content-Disposition") ?? "";
@@ -160,9 +159,10 @@ export default function CalculoFolha() {
           <Search className="h-4 w-4 text-slate-400" />
           <input className="min-w-56 flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-slate-400" placeholder="Buscar código, empresa, sócio, CNPJ ou CPF"
             value={busca} onChange={(e) => setBusca(e.target.value)} />
-          <label className="flex items-center gap-2 text-xs text-slate-500" title="Data do pagamento (S-1210). Vazio: último dia da competência">
+          <label className="flex items-center gap-2 text-xs text-slate-500" title="Data do pagamento (S-1210). Vazio: a regra do Cadastro Pró-labore de cada sócio (último dia da competência ou 5º dia útil do mês seguinte)">
             Pagamento
-            <input type="date" className="input w-40" value={pagamento} placeholder={ultimoDia(comp)} onChange={(e) => setPagamento(e.target.value)} />
+            <input type="date" className="input w-40" value={pagamento} onChange={(e) => setPagamento(e.target.value)} />
+            {!pagamento && <span className="text-[11px] text-slate-400">vazio = data do cadastro</span>}
           </label>
           <Botao icone={<Calculator className="h-4 w-4" />} carregando={calculando} onClick={calcular} disabled={!escolhidas.length}
             title={escolhidas.length ? "Calcula e grava o pró-labore do mês dos sócios marcados" : "Marque os sócios para calcular"}>
@@ -199,7 +199,8 @@ export default function CalculoFolha() {
                     </td>
                     <td className="whitespace-nowrap text-right tabular-nums" title={l.data_pagamento ? `Pagamento em ${fmtDia(l.data_pagamento)}` : undefined}>
                       {l.valor ? brl(l.valor) : "—"}
-                      <div className="text-[10px]">{l.calculado ? <span className="text-emerald-600">calculado</span> : <span className="text-amber-600" title={l.avisos.join("\n")}>prévia</span>}</div>
+                      <div className="text-[10px]">{l.calculado ? <span className="text-emerald-600">calculado</span> : <span className="text-amber-600" title={l.avisos.join("\n")}>prévia</span>}
+                        {l.data_pagamento && <span className="text-slate-400"> · pag. {fmtDia(l.data_pagamento).slice(0, 5)}</span>}</div>
                     </td>
                     <td className="whitespace-nowrap text-right tabular-nums">{l.inss ? brl(l.inss) : "—"}<div className="text-xs text-slate-500">{l.irrf ? brl(l.irrf) : "—"}</div></td>
                     <td className="whitespace-nowrap text-right font-semibold tabular-nums">{l.liquido ? brl(l.liquido) : "—"}</td>

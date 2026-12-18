@@ -19,6 +19,7 @@ from ..db import get_db
 from ..models import (DocumentoDctfweb, Empresa, EmpresaSocio, EsocialEvento, EsocialRubrica, ProLabore,
                       na_competencia, utc)
 from ..security import usuario_atual
+from ..services.datas_pagamento import PADRAO, REGRAS, data_pagamento
 from ..services import esocial_eventos as ev
 from ..services.holerite import DadosHolerite, holerite
 from ..services.integra_contador import ErroIntegra
@@ -66,10 +67,11 @@ def cadastro(db: Session = Depends(get_db)):
             "inicio": s.esocial_inicio.isoformat() if s.esocial_inicio else None,
             "categoria": s.esocial_categoria or "723", "dependentes": s.dependentes_irrf or 0,
             "matricula": s.esocial_matricula, "cbo": s.cbo, "cargo": s.cargo,
+            "pagamento_pro_labore": s.pagamento_pro_labore or PADRAO, "pagamento_lucros": s.pagamento_lucros or PADRAO,
             "ultima_competencia": ult.strftime("%Y-%m") if ult else None,
             "s2300": _status_s2300(db, e, s),
         })
-    return {"linhas": linhas, "categorias": ev.CATEGORIAS}
+    return {"linhas": linhas, "categorias": ev.CATEGORIAS, "regras_pagamento": REGRAS}
 
 
 class DadosCadastro(BaseModel):
@@ -80,6 +82,8 @@ class DadosCadastro(BaseModel):
     matricula: str | None = None
     cbo: str | None = None
     cargo: str | None = None
+    pagamento_pro_labore: str = PADRAO
+    pagamento_lucros: str = PADRAO
 
 
 def validar_cadastro(d: DadosCadastro) -> dict:
@@ -96,12 +100,15 @@ def validar_cadastro(d: DadosCadastro) -> dict:
         raise HTTPException(400, "CBO deve ter 6 dígitos")
     if d.inicio > date.today().replace(year=date.today().year + 1):
         raise HTTPException(400, "Início do pró-labore muito no futuro")
+    if d.pagamento_pro_labore not in REGRAS or d.pagamento_lucros not in REGRAS:
+        raise HTTPException(400, "Data de pagamento inválida: último dia da competência ou 5º dia útil do mês seguinte")
     mat = (d.matricula or "").strip()
     if len(mat) > 30:
         raise HTTPException(400, "Matrícula com no máximo 30 caracteres")
     return {"valor_pro_labore": d.valor, "esocial_inicio": d.inicio, "esocial_categoria": d.categoria,
             "dependentes_irrf": d.dependentes, "esocial_matricula": mat or None, "cbo": cbo or None,
-            "cargo": (d.cargo or "").strip()[:100] or None}
+            "cargo": (d.cargo or "").strip()[:100] or None,
+            "pagamento_pro_labore": d.pagamento_pro_labore, "pagamento_lucros": d.pagamento_lucros}
 
 
 @router.put("/pro-labore/socio/{sid}")
@@ -189,7 +196,7 @@ def folha(competencia: str, db: Session = Depends(get_db)):
             elif s.valor_pro_labore:
                 c = calcular(s.valor_pro_labore, comp, s.dependentes_irrf or 0, params)
                 calc = {"valor": str(c.valor), "inss": str(c.inss), "irrf": str(c.irrf), "liquido": str(c.liquido),
-                        "data_pagamento": None, "avisos": c.avisos}
+                        "data_pagamento": data_pagamento(s.pagamento_pro_labore, comp).isoformat(), "avisos": c.avisos}
             else:
                 calc = {"valor": None, "inss": None, "irrf": None, "liquido": None, "data_pagamento": None,
                         "avisos": ["Informe o valor no Cadastro Pró-labore"]}
