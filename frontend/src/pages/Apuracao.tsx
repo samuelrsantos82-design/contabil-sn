@@ -678,6 +678,11 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
             O PGDAS-D exige a folha dos 12 meses anteriores e do próprio mês nesta atividade. Faltam {faltando.length} mês(es) (campos em amarelo). Se não houve pró-labore nem CPP, digite 0.
           </p>
         )}
+        {!previa.exige_folha && (
+          <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            Esta empresa não tem atividade sujeita ao Fator R neste mês: o pró-labore e a CPP ficam só para controle e não vão para o PGDAS-D.
+          </p>
+        )}
         <div className="mt-3 overflow-x-auto">
           <table className="tabela">
             <thead><tr><th>Mês</th><th className="text-right">Receita bruta</th>{fatorR && <><th className="text-right">Pró-labore</th><th className="text-right">CPP</th><th className="text-right" title="Pró-labore + CPP: folha de salários usada no Fator R">Folha (Fator R)</th></>}<th>Origem</th></tr></thead>

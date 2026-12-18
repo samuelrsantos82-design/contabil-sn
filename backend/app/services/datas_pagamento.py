@@ -54,3 +54,30 @@ def quinto_dia_util(comp: date) -> date:
 
 def data_pagamento(regra: str | None, comp: date) -> date:
     return quinto_dia_util(comp) if regra == "quinto_dia_util" else ultimo_dia(comp)
+
+
+def _util(d: date) -> bool:
+    """Dia com expediente bancário: segunda a sexta, fora dos feriados nacionais."""
+    return d.weekday() < 5 and d not in feriados_nacionais(d.year)
+
+
+def _mes_seguinte(comp: date, dia: int) -> date:
+    return date(comp.year + comp.month // 12, comp.month % 12 + 1, dia)
+
+
+def prazo_pgdas(comp: date) -> date:
+    """v0.17.5: prazo do PGDAS-D, dia 20 do mês seguinte. Sem expediente no dia 20, o sistema
+    conta até o primeiro dia útil seguinte (leitura mais favorável, para não marcar multa a mais)."""
+    d = _mes_seguinte(comp, 20)
+    while not _util(d):
+        d += timedelta(days=1)
+    return d
+
+
+def prazo_dctfweb(comp: date) -> date:
+    """v0.17.5: prazo da DCTFWeb mensal, dia 15 do mês seguinte; sem expediente bancário no dia 15,
+    vale o dia útil imediatamente anterior (IN RFB 2.005/2021, art. 19)."""
+    d = _mes_seguinte(comp, 15)
+    while not _util(d):
+        d -= timedelta(days=1)
+    return d

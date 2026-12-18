@@ -133,3 +133,31 @@ def test_funcoes_auxiliares():
     assert total_devido("nada aqui") is None
     assert tomador_exterior(nfse()) is None
     assert tomador_exterior(nfse().replace("<CNPJ>45997418000153</CNPJ>", "<cNaoNIF>1</cNaoNIF>")) == ""
+
+
+def test_folha_so_vai_com_atividade_sujeita_ao_fator_r(client, fake):
+    """v0.17.5: com pró-labore/CPP gravados (Importar dados), empresa do Anexo III sem Fator R não manda a
+    lista de folhas (o PGDAS-D recusa); empresa com Fator R manda."""
+    fake.recusar_original = False
+    login(client)
+    eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Prestadora",
+                                             "data_abertura": "2020-01-01", "anexo_padrao": "III"}).json()["id"]
+    assert client.post(f"/api/empresas/{eid}/importar-xml",
+                       files=[("arquivos", ("n.xml", nfse(comp="2026-10", valor="1000.00").encode(), "text/xml"))]).status_code == 200
+    client.put(f"/api/empresas/{eid}/receitas-historicas",
+               json=[{"competencia": "2026-09", "pro_labore": "1500.00", "cpp": "100.00"},
+                     {"competencia": "2026-10", "pro_labore": "1500.00", "cpp": "100.00"}])
+    base = f"/api/empresas/{eid}/apuracoes/2026-10"
+    client.post(base)
+    assert client.post(base + "/serpro", json={"transmitir": False}).status_code == 200, "sem Fator R"
+    assert "folhasSalario" not in fake.enviadas[-1]
+
+    e = client.get(f"/api/empresas/{eid}").json()
+    client.put(f"/api/empresas/{eid}", json={**e, "fator_r": True})
+    client.put(f"/api/empresas/{eid}/receitas-historicas",
+               json=[{"competencia": f"{a}-{m:02d}", "pro_labore": "1500.00", "cpp": "100.00"}
+                     for a, m in [(2025, x) for x in range(10, 13)] + [(2026, x) for x in range(1, 10)]])
+    client.post(base)
+    r = client.post(base + "/serpro", json={"transmitir": False})
+    assert r.status_code == 200, r.text
+    assert {"pa": 202610, "valor": 1600.0} in fake.enviadas[-1]["folhasSalario"]

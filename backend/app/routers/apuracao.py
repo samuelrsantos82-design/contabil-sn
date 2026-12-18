@@ -87,8 +87,10 @@ def folhas_13(db: Session, e: Empresa, comp: date) -> dict[date, D | None]:
 
 
 def exige_folha(e: Empresa, calculo: dict) -> bool:
-    """Atividades do Anexo III/V (sujeitas ao Fator R) exigem a folha no PGDAS-D."""
-    return bool(e.fator_r) or any(p.get("anexo") in ("III", "V") and float(p.get("receita") or 0) > 0
+    """Só atividades sujeitas ao Fator R exigem (e aceitam) a folha no PGDAS-D: empresa marcada com Fator R
+    ou receita no Anexo V (que é sempre sujeito ao Fator R). v0.17.5: o Anexo III sozinho não conta; o PGDAS-D
+    recusa a lista de folhas quando nenhuma atividade tem esse requisito."""
+    return bool(e.fator_r) or any(p.get("anexo") == "V" and float(p.get("receita") or 0) > 0
                                   for p in calculo.get("parcelas", []))
 
 
@@ -402,14 +404,17 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     meses = meses_rbt12(db, e, a.competencia)
     anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
     f13 = folhas_13(db, e, a.competencia)
-    if exige_folha(e, det):
+    sujeita = exige_folha(e, det)
+    if sujeita:
         faltam = [m.strftime("%m/%Y") for m, v in f13.items() if v is None]
         if faltam:
             registrar_erro(a, etapa, "Falta informar a folha de salários de: " + ", ".join(faltam))
             db.commit()
             raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
                                 + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
-    folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None}
+    # v0.17.5: a folha só vai quando há atividade sujeita ao Fator R (senão o PGDAS-D recusa:
+    # "Foi informada a lista de Folha de Salários mas não há atividade com este requisito")
+    folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None} if sujeita else {}
     decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas,
                              tipo=2 if pedido.retificadora else 1)
     pa = int(a.competencia.strftime("%Y%m"))
@@ -417,7 +422,7 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)
     except ErroIntegra as ex:
         msg = str(ex)
-        if "folha de sal" in msg.lower():
+        if "folha de sal" in msg.lower() and "não há atividade" not in msg.lower():
             msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
                     "ou em Empresas > RBT12.")
         if pede_retificadora(msg):

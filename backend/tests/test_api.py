@@ -103,7 +103,7 @@ def test_todas_as_empresas_e_sem_nf(client):
 def test_historico_parcial_e_folha_obrigatoria(client):
     login(client)
     eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11222333000181", "razao_social": "P", "anexo_padrao": "III",
-                                             "data_abertura": "2020-01-01"}).json()["id"]
+                                             "fator_r": True, "data_abertura": "2020-01-01"}).json()["id"]
     client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", nfse(comp="2026-10").encode(), "text/xml"))])
     # só a folha: a receita do mês continua vindo das notas
     r = client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "folha": "0"}])
@@ -119,7 +119,7 @@ def test_historico_parcial_e_folha_obrigatoria(client):
     client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "receita": None}])
     p = client.get(f"/api/empresas/{eid}/apuracoes/2026-11/previa").json()
     assert p["meses"][-1]["receita"] == "1000.00" and p["meses"][-1]["folha"] == "0.00"
-    # Anexo III exige folha dos 13 meses antes de enviar ao SERPRO
+    # atividade sujeita ao Fator R exige folha dos 13 meses antes de enviar ao SERPRO (v0.17.5: o Anexo III sozinho não)
     client.post(f"/api/empresas/{eid}/apuracoes/2026-10")
     r = client.post(f"/api/empresas/{eid}/apuracoes/2026-10/serpro", json={"transmitir": False})
     assert r.status_code == 400 and "folha" in r.json()["detail"] and "10/2025" in r.json()["detail"]

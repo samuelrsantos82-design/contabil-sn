@@ -3,13 +3,19 @@ import { CheckSquare, ChevronDown, CloudDownload, Download, FileCheck2, FileText
 import { ApiError, api, compararCodigo, fmtCnpj } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, CabecalhoOrdenavel, Cartao, Modal, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
+import { Triangulo } from "../components/Triangulo";
 
 type TipoDoc = "recibo" | "declaracao" | "extrato" | "das";
 type Mes = {
   transmitida: boolean; transmitida_em: string | null; transmitida_sistema: boolean; numero_declaracao: string | null;
   numero_das: string | null; das_pago: boolean | null; das_pendente_em: string | null; consultado_em: string | null;
   documentos: Record<TipoDoc, string | null>;
+  // v0.17.5: multa por atraso (MAED) e malha
+  prazo: string; multa_atraso: boolean; entregue_em: string | null; malha: string | null; em_malha: boolean;
 };
+const fmtDia = (d: string) => d.split("-").reverse().join("/");
+const textoMulta = (c: Mes) => `Multa por atraso (MAED): entregue em ${c.entregue_em ? fmtDia(c.entregue_em) : "—"}, prazo ${fmtDia(c.prazo)}`;
+const textoMalha = (c: Mes) => `Declaração em malha: ${c.malha}`;
 // null = ainda não era cliente (Competência início); {futuro: true} = mês que ainda não chegou
 type Celula = Mes | { futuro: true } | null;
 type LinhaEmpresa = { empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; meses: Record<string, Celula> };
@@ -148,6 +154,8 @@ export default function RadarPgdas() {
           <span className="ml-auto flex items-center gap-4 text-xs text-slate-500">
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-emerald-500" />Transmitida</span>
             <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-slate-300" />Sem documentos</span>
+            <span className="flex items-center gap-1.5"><Triangulo cor="vermelho" />Multa por atraso</span>
+            <span className="flex items-center gap-1.5"><Triangulo cor="amarelo" />Declaração em malha</span>
             <span className="flex items-center gap-1.5"><span className="text-slate-300">—</span>Antes da Competência início</span>
             <span className="text-sm">
               {escolhidas.length > 0 && <b className="text-marca-700">{escolhidas.length} selecionada(s) · </b>}
@@ -213,11 +221,18 @@ export default function RadarPgdas() {
                         const dica = c.transmitida
                           ? `${MESES[i]}/${ano}: transmitida${c.transmitida_em ? ` em ${fmtDataHora(c.transmitida_em)}` : ""}${c.das_pago ? " · DAS pago" : ""}. Clique para os documentos.`
                           : `${MESES[i]}/${ano}: sem documentos. Clique para buscar no PGDAS-D.`;
+                        const alertas = [c.multa_atraso && textoMulta(c), c.em_malha && textoMalha(c)].filter(Boolean).join(" · ");
                         return (
                           <td key={n} className="px-1! text-center">
-                            <button onClick={() => setAberta({ linha: l, mes: n })} title={dica}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-slate-100">
+                            <button onClick={() => setAberta({ linha: l, mes: n })} title={alertas ? `${dica} ${alertas}.` : dica}
+                              className="relative inline-flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-slate-100">
                               <span className={`h-3.5 w-3.5 rounded-full ${c.transmitida ? "bg-emerald-500 ring-2 ring-emerald-100" : "bg-slate-300"} ${c.das_pendente_em ? "outline-2 outline-offset-2 outline-amber-400" : ""}`} />
+                              {(c.multa_atraso || c.em_malha) && (
+                                <span className="absolute -bottom-1.5 left-1/2 flex -translate-x-1/2 gap-0.5">
+                                  {c.multa_atraso && <Triangulo cor="vermelho" />}
+                                  {c.em_malha && <Triangulo cor="amarelo" />}
+                                </span>
+                              )}
                             </button>
                           </td>
                         );
@@ -277,6 +292,9 @@ function JanelaMes({ linha, mes, ano, onFechar, aoMudar }: { linha: LinhaEmpresa
         {c.das_pago && <Selo cor="verde">DAS pago</Selo>}
         {c.das_pendente_em && <Selo cor="amarelo">DAS sem resposta da Receita em {fmtDataHora(c.das_pendente_em)}</Selo>}
       </div>
+      {c.multa_atraso && <p className="mb-2 flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700"><Triangulo cor="vermelho" tamanho={12} />{textoMulta(c)}.</p>}
+      {c.malha && <p className={`mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${c.em_malha ? "bg-amber-50 text-amber-800" : "bg-slate-50 text-slate-600"}`}>
+        {c.em_malha && <Triangulo cor="amarelo" tamanho={12} />}Malha: {c.malha}</p>}
       <dl className="mb-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         <dt className="text-slate-500">Transmissão</dt>
         <dd>{c.transmitida_em ? fmtDataHora(c.transmitida_em) : c.transmitida_sistema ? "Transmitida pelo sistema (sem data: use Consultar na Receita)" : "—"}</dd>

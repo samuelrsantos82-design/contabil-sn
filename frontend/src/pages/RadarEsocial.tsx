@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, ChevronDown, Hash, Loader2, Lock, Radar, RefreshCw, Search, Square, X } from "lucide-react";
 import { api, compararCodigo, fmtCnpj, fmtComp } from "../api";
 import { useApp, useCompetencia } from "../contexto";
+import { Triangulo } from "../components/Triangulo";
 import { Botao, Cabecalho, CabecalhoOrdenavel, Cartao, Modal, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
 import FolhaEsocial from "../components/FolhaEsocial";
 
@@ -11,7 +12,7 @@ type Evento = {
   cd_resposta?: string | null; ocorrencias: Ocorrencia[]; enviado_em: string | null; pendencias?: string[]; trans_dctfweb?: boolean;
 };
 type Status = "sem" | "aceito" | "enviado" | "rejeitado" | "nao_enviado" | "aberto" | "atrasado" | "transmitida" | "em_andamento";
-type Celula = { status: Status; texto: string; eventos: Evento[] };
+type Celula = { status: Status; texto: string; eventos: Evento[]; multa_atraso?: boolean; prazo?: string; transmitida_em?: string };
 type Coluna = "S-1200" | "S-1210" | "S-1299" | "DCTFWEB";
 type Linha = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; colunas: Record<Coluna, Celula>;
@@ -157,6 +158,7 @@ export default function RadarEsocial() {
               <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-rose-500" />Rejeitado</span>
               <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-amber-400" />Em andamento / prazo vencido</span>
               <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-slate-300" />Não enviado</span>
+              <span className="flex items-center gap-1.5"><Triangulo cor="vermelho" />DCTFWeb com multa por atraso</span>
               <span className="flex items-center gap-1.5"><span className="text-slate-300">—</span>Sem evento</span>
               <span className="text-sm">
                 {escolhidas.length > 0 && <b className="text-marca-700">{escolhidas.length} selecionada(s) · </b>}
@@ -226,8 +228,9 @@ export default function RadarEsocial() {
                           return (
                             <td key={c.id} className="px-1! text-center">
                               <button onClick={() => setAberta({ empresa_id: l.empresa_id, coluna: c.id })} title={`${c.titulo} ${c.sub}: ${cel.texto}. Clique para o detalhe.`}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-slate-100">
+                                className="relative inline-flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-slate-100">
                                 <span className={`h-3.5 w-3.5 rounded-full ${COR[cel.status] || "bg-slate-200"}`} />
+                                {cel.multa_atraso && <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2"><Triangulo cor="vermelho" titulo="Multa por atraso (MAED)" /></span>}
                               </button>
                             </td>
                           );
