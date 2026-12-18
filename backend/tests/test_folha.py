@@ -126,7 +126,7 @@ def test_holerite_dctfweb_e_baixar_em_lote(client, monkeypatch):
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
     pdf = PdfReader(io.BytesIO(r.content))
     texto = pdf.pages[0].extract_text()
-    assert len(pdf.pages) == 1 and texto.count("Holerite") == 2  # duas vias na mesma página
+    assert len(pdf.pages) == 1 and texto.count("RECIBO DE PAGAMENTO") == 2 and "Holerite" not in texto and "CONTRIBUINTE" in texto  # duas vias na mesma página
     assert "1ª VIA" in texto and "2ª VIA" in texto and "5.340,00" in texto  # base do IR
 
     # DARF: emitido uma vez e guardado

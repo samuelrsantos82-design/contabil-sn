@@ -389,7 +389,8 @@ def dados_holerite(db: Session, e: Empresa, p: ProLabore) -> DadosHolerite:
         cbo=s.cbo if s else None, categoria=(s.esocial_categoria if s else None) or "723", competencia=p.competencia,
         pagamento=p.data_pagamento, valor=p.valor, inss=p.inss, irrf=p.irrf, liquido=p.liquido,
         aliquota_inss=params.aliquota_inss * 100, base_inss=c.base_inss, base_irrf=c.base_irrf, deducao=c.deducao,
-        reducao=c.reducao, dependentes=(s.dependentes_irrf if s else 0) or 0, rubricas=rub)
+        reducao=c.reducao, dependentes=(s.dependentes_irrf if s else 0) or 0, rubricas=rub,
+        admissao=s.esocial_inicio if s else None)
 
 
 def _nome_limpo(t: str) -> str:
