@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CloudDownload, Download, Search, Upload, Users } from "lucide-react";
 import { api, baixar, brl, fmtCnpj, fmtComp } from "../api";
 import { useApp, useCompetencia } from "../contexto";
-import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { Botao, Cartao, Modal, Selo, useAviso, Vazio } from "./ui";
 
 type Linha = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; fator_r: boolean;
@@ -17,7 +17,8 @@ const ORIGEM: Record<string, [string, "verde" | "azul" | "slate" | "amarelo"]> =
   manual: ["Digitado", "slate"],
 };
 
-export default function Esocial() {
+/** Radar e-Social › aba Folha (Fator R): folha de salários por competência (antiga tela e-Social). */
+export default function FolhaEsocial() {
   const { empresa, todas } = useApp();
   const avisar = useAviso();
   const [comp] = useCompetencia();
@@ -90,15 +91,14 @@ export default function Esocial() {
 
   return (
     <>
-      <Cabecalho sobretitulo="Trabalhista"
-        titulo="eSocial · Folha de salários"
-        subtitulo="A folha informada aqui é usada no RBT12, no Fator R e enviada ao PGDAS-D"
-        acoes={<>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-500">A folha informada aqui é usada no RBT12, no Fator R e enviada ao PGDAS-D</p>
+        <div className="flex gap-2">
           <Botao variante="secundario" icone={<Download className="h-4 w-4" />} onClick={() => baixar(`/api/esocial/planilha?competencia=${comp}`, `folha_${comp}.xlsx`)}>Baixar planilha</Botao>
           <input ref={arquivo} type="file" accept=".xlsx" hidden onChange={(e) => importar(e.target.files)} />
           <Botao icone={<Upload className="h-4 w-4" />} onClick={() => arquivo.current?.click()}>Importar planilha</Botao>
-        </>}
-      />
+        </div>
+      </div>
 
       {dados?.bloqueio_esocial && (
         <div className="mb-4 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">

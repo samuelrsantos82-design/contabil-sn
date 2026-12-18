@@ -147,15 +147,15 @@ def test_envio_das_tres_fases(client, monkeypatch):
     f = _fases(client, e["id"])
     assert f["2"]["status"] == "concluido" and f["3"]["status"] == "pronto"
 
-    # Fase 3: S-1200 e S-1210 (grupo 3), depois o S-1299
+    # Fase 3: S-1200 e S-1210 (grupo 3); o S-1299 é pedido no Radar e-Social (v0.16.0)
     assert _enviar(client, 3, e["id"])["resultados"][0]["eventos"] == 2
     client.post("/api/trabalhista/fases/consultar", json={})
-    assert "S-1299" in _fases(client, e["id"])["3"]["texto"]
-    assert _enviar(client, 3, e["id"])["resultados"][0]["eventos"] == 1
-    client.post("/api/trabalhista/fases/consultar", json={})
     f = _fases(client, e["id"])
-    assert f["3"]["status"] == "concluido"
+    assert f["3"]["status"] == "concluido" and all(x["tipo"] != "S-1299" for x in f["3"]["eventos"])
     assert _enviar(client, 3, e["id"])["resultados"][0]["ok"] is False  # nada mais a enviar
+    r = client.post("/api/trabalhista/fechamento", json={"competencia": "2026-11", "empresas": [e["id"]]}).json()
+    assert r["enviados"] == 1, r
+    client.post("/api/trabalhista/fases/consultar", json={})
 
     # grupos dos lotes e endereços da produção restrita
     envios = [p for p in falso.pedidos if "EnviarLoteEventos" in p.headers["SOAPAction"]]

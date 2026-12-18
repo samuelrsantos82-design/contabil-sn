@@ -131,7 +131,7 @@ export default function ProLabore() {
           </div>
         )}
       </Cartao>
-      <p className="mt-3 text-xs text-slate-400">INSS: 11% do pró-labore até o teto (contribuinte individual). IRRF: tabela mensal com deduções legais ou desconto simplificado (o que for melhor) e a redução da Lei 15.270/2025 até R$ 7.350,00.
+      <p className="mt-3 text-xs text-slate-400">INSS: alíquota do contribuinte individual (11%) até o teto e IRRF pela tabela vigente em Trabalhista › Tabelas de Cálculo: tabela mensal com deduções legais ou desconto simplificado (o que for melhor) e a redução da Lei 15.270/2025 até R$ 7.350,00.
         Os eventos S-1200, S-1210 e S-1299 do mês saem em Trabalhista › Eventos e-Social.</p>
 
       <Modal aberto={!!resultado} titulo="Pró-labore gerado" onFechar={() => setResultado(null)} largura="max-w-3xl">

@@ -366,7 +366,19 @@ def s1210(e: Empresa, p: ProLabore, amb: int, seq: int = 1) -> Evento:
 
 
 # ---------- S-1299 ----------
-def s1299(e: Empresa, comp: date, tem_remun: bool, tem_pgtos: bool, amb: int, seq: int = 1) -> Evento:
+INICIO_TRANS_DCTFWEB = date(2021, 10, 1)
+
+
+def trans_dctfweb_obrigatorio(e: Empresa, comp: date) -> bool:
+    """transDCTFWeb é obrigatório a partir de 10/2021 para o MEI (classTrib 04 no S-1000)."""
+    return e.esocial_class_trib == "04" and comp >= INICIO_TRANS_DCTFWEB
+
+
+def s1299(e: Empresa, comp: date, tem_remun: bool, tem_pgtos: bool, amb: int, seq: int = 1,
+          trans_dctfweb: bool = False) -> Evento:
+    """Fechamento dos eventos periódicos. trans_dctfweb = S pede à Receita a transmissão imediata da
+    DCTFWeb assim que o e-Social aceitar o fechamento (sem ele, a DCTFWeb fica "em andamento" e é
+    transmitida no sistema DCTFWeb). Não pode ir antes de 10/2021; no MEI vai sempre."""
     ide = gerar_id(e.cnpj, seq)
     x = _X("evtFechaEvPer", ide)
     _ide_evento(x, amb, folha=_mes(comp))
@@ -374,4 +386,6 @@ def s1299(e: Empresa, comp: date, tem_remun: bool, tem_pgtos: bool, amb: int, se
     f = x.sub(x.evt, "infoFech")
     x.campos(f, ("evtRemun", "S" if tem_remun else "N"), ("evtPgtos", "S" if tem_pgtos else "N"),
              ("evtComProd", "N"), ("evtContratAvNP", "N"), ("evtInfoComplPer", "N"), opcional=False)
+    if comp >= INICIO_TRANS_DCTFWEB and (trans_dctfweb or trans_dctfweb_obrigatorio(e, comp)):
+        x.sub(f, "transDCTFWeb", "S")
     return Evento("S-1299", _mes(comp), f"Fechamento {comp:%m/%Y}", comp, ide, x.bytes())

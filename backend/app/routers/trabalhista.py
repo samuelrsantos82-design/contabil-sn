@@ -20,7 +20,8 @@ from ..services import esocial_envio as envio
 from ..services import esocial_eventos as ev
 from ..services.certificados import contexto_ssl, pem_chave_e_cert
 from ..services.esocial import ClienteEsocial, ErroEsocial, LIMITE_DIARIO, assinar, bloqueio_calendario
-from ..services.prolabore import calcular, parametros
+from ..services.prolabore import calcular
+from ..services.tabelas_calculo import parametros as parametros_tabela
 from ..services.trabalhista import PAPEIS, arquivos_xml, importar_eventos
 from .esocial import _registrar_uso, _usadas
 
@@ -69,7 +70,7 @@ def listar_pro_labore(competencia: str, db: Session = Depends(get_db)):
             "gerado": _pl_json(p) if p else None,
             "pendencias": ev.pendencias_socio(e, s),
         })
-    p = parametros(comp)
+    p = parametros_tabela(db, comp)
     return {"competencia": competencia, "linhas": linhas,
             "parametros": {"salario_minimo": str(p.salario_minimo), "teto_inss": str(p.teto_inss)}}
 
@@ -95,6 +96,7 @@ def _ultimo_dia(comp: date) -> date:
 def gerar_pro_labore(dados: PedidoGerar, db: Session = Depends(get_db)):
     """Calcula INSS e IRRF e grava o pró-labore da competência dos sócios escolhidos."""
     comp = _comp(dados.competencia)
+    params = parametros_tabela(db, comp)  # v0.16.0: Tabelas de Cálculo vigentes na competência
     gerados, erros = [], []
     for sid in dados.socio_ids:
         s = db.get(EmpresaSocio, sid)
@@ -104,7 +106,7 @@ def gerar_pro_labore(dados: PedidoGerar, db: Session = Depends(get_db)):
         if not s.cpf or not s.valor_pro_labore:
             erros.append(f"{s.nome}: informe CPF e valor do pró-labore no Quadro Societário")
             continue
-        c = calcular(s.valor_pro_labore, comp, s.dependentes_irrf or 0)
+        c = calcular(s.valor_pro_labore, comp, s.dependentes_irrf or 0, params)
         p = db.scalar(select(ProLabore).where(ProLabore.empresa_id == s.empresa_id, ProLabore.cpf == s.cpf,
                                               ProLabore.competencia == comp))
         if p is None:
@@ -132,8 +134,9 @@ def excluir_pro_labore(pid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/pro-labore/simular")
-def simular(valor: Decimal, competencia: str, dependentes: int = 0):
-    c = calcular(valor, _comp(competencia), dependentes)
+def simular(valor: Decimal, competencia: str, dependentes: int = 0, db: Session = Depends(get_db)):
+    comp = _comp(competencia)
+    c = calcular(valor, comp, dependentes, parametros_tabela(db, comp))
     return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in c.__dict__.items()}
 
 
@@ -754,6 +757,13 @@ def _enviar_fase(db: Session, e: Empresa, comp: date, fase: int) -> dict:
                           competencia=evt.competencia, id_evento=evt.id_evento, xml=xml.decode(), assinado=True)
         db.add(x)
         novos.append((x, xml))
+    return _transmitir(db, e, comp, fase, novos, ssl_ctx, transmissor, amb)
+
+
+def _transmitir(db: Session, e: Empresa, comp: date, fase: int, novos: list[tuple[EsocialEvento, bytes]],
+                ssl_ctx, transmissor: str, amb: int) -> dict:
+    """Envia os eventos já assinados (lotes de até 50) e registra o lote e a situação de cada evento."""
+    import json
     grupo = envio.GRUPO[novos[0][0].tipo]
     cli = cliente_envio(ssl_ctx, amb)
     agora = datetime.now(timezone.utc)
@@ -761,7 +771,7 @@ def _enviar_fase(db: Session, e: Empresa, comp: date, fase: int) -> dict:
     try:
         for i in range(0, len(novos), envio.MAX_EVENTOS):
             parte = novos[i:i + envio.MAX_EVENTOS]
-            lote = EsocialLote(empresa_id=e.id, fase=fase, grupo=grupo, competencia=comp if fase == 3 else None,
+            lote = EsocialLote(empresa_id=e.id, fase=fase, grupo=grupo, competencia=comp if fase >= 3 else None,
                                ambiente=amb, eventos=len(parte), enviado_em=agora)
             db.add(lote)
             db.flush()
@@ -892,3 +902,176 @@ def consultar_retornos(d: PedidoConsulta, db: Session = Depends(get_db)):
         for c in clientes.values():
             c.close()
     return {"lotes": len(lotes), **cont, "mensagens": mensagens}
+
+
+# ======================= Radar e-Social e fechamento S-1299 (v0.16.0) =======================
+def _agrega(estados: list[dict]) -> str:
+    """Situação de uma coluna do Radar a partir dos eventos dela (um por sócio)."""
+    if not estados:
+        return "sem"
+    sit = {x["situacao"] for x in estados}
+    if "rejeitado" in sit:
+        return "rejeitado"
+    if "enviado" in sit:
+        return "enviado"
+    if sit == {"aceito"}:
+        return "aceito"
+    return "nao_enviado"
+
+
+def _prazo_fechamento(comp: date) -> date:
+    """S-1299 e DCTFWeb: até o dia 15 do mês seguinte ao da competência."""
+    return date(comp.year + comp.month // 12, comp.month % 12 + 1, 15)
+
+
+def _situacao_fechamento(db: Session, e: Empresa, comp: date) -> dict:
+    """Tudo o que o Radar e o fechamento precisam saber da empresa na competência."""
+    itens = _itens_com_pendencias(db, e, comp)
+    todos = list(db.scalars(select(EsocialEvento).where(EsocialEvento.empresa_id == e.id).order_by(EsocialEvento.id)))
+    por_chave: dict[tuple, list[EsocialEvento]] = {}
+    for x in todos:
+        por_chave.setdefault((x.tipo, x.referencia), []).append(x)
+    est = {t: [_estado_item(it, por_chave.get((it["tipo"], it["referencia"][:60]), []))
+               for it in itens if it["tipo"] == t] for t in ("S-1200", "S-1210")}
+    s1000_ok = any(x.tipo == "S-1000" and x.situacao in ACEITOS for x in todos)
+    fech = [x for x in por_chave.get(("S-1299", f"{comp:%Y-%m}"), []) if x.situacao in ("enviado", "aceito", "rejeitado")]
+    ultimo = fech[-1] if fech else None
+    socios_pl = [s for s in e.socios if s.tem_pro_labore]
+    tem_pl = bool(db.scalar(select(ProLabore.id).where(ProLabore.empresa_id == e.id, ProLabore.competencia == comp).limit(1)))
+    return {"estados": est, "s1000_ok": s1000_ok, "ultimo": ultimo, "socios_pl": socios_pl, "tem_pl": tem_pl,
+            "tem_remun": bool(est["S-1200"]), "tem_pgtos": bool(est["S-1210"])}
+
+
+def regra_fechamento(e: Empresa, comp: date, sit: dict, hoje: date | None = None) -> str | None:
+    """Motivo que impede o S-1299 da competência, ou None se pode fechar.
+
+    Regras (MOS S-1.3, S-1299):
+    1. não se fecha período futuro;
+    2. o empregador precisa estar no e-Social (S-1000 aceito);
+    3. sócio com pró-labore e nenhum pró-labore gerado no mês: gerar antes (senão o fechamento
+       iria "sem movimento" com remuneração devida);
+    4. todo S-1200 da competência e todo S-1210 com pagamento no mês aceitos pelo e-Social
+       (evtRemun/evtPgtos = S exigem os eventos no período);
+    5. não fechar de novo um período já fechado ou com fechamento aguardando o retorno.
+    """
+    hoje = hoje or date.today()
+    if comp > date(hoje.year, hoje.month, 1):
+        return "Competência futura: só dá para fechar a partir do próprio mês"
+    if not sit["s1000_ok"]:
+        return "Empresa ainda sem o S-1000 aceito no e-Social (Eventos e-Social › Fase 1)"
+    u = sit["ultimo"]
+    if u is not None and u.situacao == "aceito":
+        return "Competência já fechada no e-Social"
+    if u is not None and u.situacao == "enviado":
+        return "Fechamento enviado, aguardando o retorno do e-Social (Consultar retornos)"
+    if sit["socios_pl"] and not sit["tem_pl"]:
+        return f"Gere o pró-labore de {comp:%m/%Y} antes de fechar (Cadastro Pró-labore)"
+    faltam = [f"{x['tipo']} {x['descricao']}" for t in ("S-1200", "S-1210") for x in sit["estados"][t]
+              if x["situacao"] != "aceito"]
+    if faltam:
+        return "Envie e aguarde o e-Social aceitar antes de fechar: " + "; ".join(faltam)
+    return None
+
+
+def _celula(status: str, texto: str, eventos: list[dict] | None = None) -> dict:
+    return {"status": status, "texto": texto, "eventos": eventos or []}
+
+
+TEXTO_COLUNA = {"sem": "Sem evento nesta competência", "aceito": "Aceito pelo e-Social", "enviado": "Enviado, aguardando o retorno",
+                "rejeitado": "Rejeitado pelo e-Social: corrija e envie de novo", "nao_enviado": "Ainda não enviado"}
+
+
+@router.get("/radar")
+def radar_esocial(competencia: str, db: Session = Depends(get_db)):
+    """Radar e-Social: uma linha por empresa com S-1200, S-1210, S-1299 e DCTFWeb da competência."""
+    comp = _comp(competencia)
+    hoje = date.today()
+    prazo = _prazo_fechamento(comp)
+    q = select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.codigo, Empresa.razao_social)
+    linhas = []
+    for e in db.scalars(q):
+        sit = _situacao_fechamento(db, e, comp)
+        cols = {}
+        for t in ("S-1200", "S-1210"):
+            st = _agrega(sit["estados"][t])
+            cols[t] = _celula(st, TEXTO_COLUNA[st], sit["estados"][t])
+        u = sit["ultimo"]
+        motivo = regra_fechamento(e, comp, sit, hoje)
+        u_json = None
+        if u is not None:
+            u_json = {"situacao": u.situacao, "recibo": u.recibo, "erro": u.desc_resposta if u.situacao == "rejeitado" else None,
+                      "cd_resposta": u.cd_resposta, "ocorrencias": _ocorr(u.ocorrencias), "trans_dctfweb": bool(u.trans_dctfweb),
+                      "enviado_em": utc(u.enviado_em) if u.enviado_em else None,
+                      "descricao": f"Fechamento {comp:%m/%Y}", "tipo": "S-1299", "referencia": f"{comp:%Y-%m}"}
+        if u is None:
+            st1299 = "aberto"
+            txt = "Aberto: pronto para fechar" if not motivo else f"Aberto. {motivo}"
+            if hoje > prazo:
+                st1299, txt = "atrasado", f"Prazo vencido em {prazo:%d/%m/%Y}. " + (motivo or "Pronto para fechar")
+        else:
+            st1299 = {"aceito": "aceito", "enviado": "enviado", "rejeitado": "rejeitado"}[u.situacao]
+            txt = {"aceito": "Competência fechada" + (f" · recibo {u.recibo}" if u.recibo else ""),
+                   "enviado": "Fechamento enviado, aguardando o retorno",
+                   "rejeitado": f"Fechamento rejeitado: {u.desc_resposta or ''}"}[u.situacao]
+        cols["S-1299"] = _celula(st1299, txt, [u_json] if u_json else [])
+        if u is not None and u.situacao == "aceito":
+            dctf = _celula("transmitida", "Transmissão pedida no fechamento (transDCTFWeb): a Receita transmite a DCTFWeb") \
+                if u.trans_dctfweb else _celula("em_andamento", "DCTFWeb em andamento: o fechamento foi sem a transmissão; "
+                                                                "transmita no sistema DCTFWeb (e-CAC)")
+        elif u is not None and u.situacao == "enviado" and u.trans_dctfweb:
+            dctf = _celula("enviado", "Será transmitida quando o e-Social aceitar o fechamento")
+        else:
+            dctf = _celula("sem", "Ainda não transmitida: vai junto com o fechamento se marcar \"Transmitir a DCTFWeb\"")
+        cols["DCTFWEB"] = dctf
+        linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+                       "colunas": cols, "pode_fechar": motivo is None, "motivo": motivo,
+                       "dctfweb_obrigatoria": ev.trans_dctfweb_obrigatorio(e, comp),
+                       "sem_movimento": not sit["tem_remun"] and not sit["tem_pgtos"]})
+    return {"competencia": competencia, "prazo": prazo.isoformat(), "config": esocial_config.ler(db), "empresas": linhas}
+
+
+class PedidoFechamento(BaseModel):
+    competencia: str
+    empresas: list[int]
+    transmitir_dctfweb: bool = False
+
+
+def _fechar(db: Session, e: Empresa, comp: date, dctfweb: bool) -> dict:
+    sit = _situacao_fechamento(db, e, comp)
+    motivo = regra_fechamento(e, comp, sit)
+    if motivo:
+        raise HTTPException(400, motivo)
+    ssl_ctx, (chave, cert_pem), transmissor = _conexao(db, e)
+    amb = _amb(db)
+    trans = dctfweb or ev.trans_dctfweb_obrigatorio(e, comp)
+    evt = ev.s1299(e, comp, sit["tem_remun"], sit["tem_pgtos"], amb, 1, trans_dctfweb=trans)
+    xml = assinar(evt.xml, chave, cert_pem)
+    x = EsocialEvento(empresa_id=e.id, tipo="S-1299", referencia=f"{comp:%Y-%m}", descricao=f"Fechamento {comp:%m/%Y}",
+                      competencia=comp, id_evento=evt.id_evento, xml=xml.decode(), assinado=True,
+                      trans_dctfweb=trans and comp >= ev.INICIO_TRANS_DCTFWEB)
+    db.add(x)
+    r = _transmitir(db, e, comp, envio.FASE_FECHAMENTO, [(x, xml)], ssl_ctx, transmissor, amb)
+    if r["ok"]:
+        r["mensagem"] = ("Fechamento enviado" + (" com a transmissão da DCTFWeb" if x.trans_dctfweb else "")
+                         + f". Protocolo {', '.join(r['protocolos'])}. Consulte o retorno em alguns segundos.")
+    return r
+
+
+@router.post("/fechamento")
+def fechar_esocial(d: PedidoFechamento, db: Session = Depends(get_db)):
+    """Fecha os eventos periódicos (S-1299) das empresas escolhidas; opcionalmente já pede a
+    transmissão da DCTFWeb (transDCTFWeb = S)."""
+    comp = _comp(d.competencia)
+    resultados = []
+    for eid in d.empresas:
+        e = db.get(Empresa, eid)
+        if not e:
+            continue
+        try:
+            r = _fechar(db, e, comp, d.transmitir_dctfweb)
+        except HTTPException as ex:
+            db.rollback()
+            r = {"ok": False, "mensagem": str(ex.detail)}
+        resultados.append({"empresa_id": e.id, "razao_social": e.razao_social, **r})
+    return {"enviados": sum(1 for r in resultados if r["ok"]), "erros": sum(1 for r in resultados if not r["ok"]),
+            "resultados": resultados}

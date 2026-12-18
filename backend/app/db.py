@@ -49,10 +49,12 @@ def _preparar_esocial(engine):
     """v0.13.0: cria as rubricas padrão do pró-labore (S-1010) na primeira vez."""
     from sqlalchemy.orm import Session
 
+    from .services.tabelas_calculo import garantir_padrao as garantir_tabelas
     from .services.trabalhista import garantir_rubricas_padrao
 
     with Session(engine) as db:
         garantir_rubricas_padrao(db)
+        garantir_tabelas(db)  # v0.16.0: tabelas de INSS e IRRF
         db.commit()
 
 

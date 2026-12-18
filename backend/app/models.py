@@ -265,6 +265,8 @@ class EsocialEvento(Base):
     cd_resposta: Mapped[str | None] = mapped_column(String(6))
     desc_resposta: Mapped[str | None] = mapped_column(Text)
     ocorrencias: Mapped[str | None] = mapped_column(Text)
+    # v0.16.0: S-1299 enviado com transDCTFWeb = S (pede a transmissão imediata da DCTFWeb)
+    trans_dctfweb: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class EsocialLote(Base):
@@ -288,6 +290,40 @@ class EsocialLote(Base):
     consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # v0.15.1: a última consulta do retorno falhou (o lote continua aguardando)
     erro_consulta: Mapped[str | None] = mapped_column(Text)
+
+
+class TabelaInss(Base):
+    """v0.16.0: Tabelas de Cálculo > INSS, por vigência (mês/ano de início).
+    faixas_json: [{"ate": "1621.00", "aliquota": "7.5"}, ...] (empregado, progressiva por faixa).
+    O pró-labore usa a alíquota do contribuinte individual (11%) até o teto."""
+    __tablename__ = "tabelas_inss"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vigencia: Mapped[date] = mapped_column(Date, unique=True)  # dia 1
+    salario_minimo: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    teto: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    aliquota_ci: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal("11"))  # % contribuinte individual
+    faixas_json: Mapped[str] = mapped_column(Text)
+    observacao: Mapped[str | None] = mapped_column(String(255))
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class TabelaIrrf(Base):
+    """v0.16.0: Tabelas de Cálculo > Imposto de Renda Pessoa Física (tabela progressiva mensal).
+    faixas_json: [{"ate": "2428.80" | null, "aliquota": "0", "deduzir": "0"}, ...]; a última sem limite.
+    Redução mensal (Lei 15.270/2025): rendimento até isencao_ate zera o imposto; até reducao_ate,
+    reduz reducao_a - reducao_b x rendimento."""
+    __tablename__ = "tabelas_irrf"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vigencia: Mapped[date] = mapped_column(Date, unique=True)
+    faixas_json: Mapped[str] = mapped_column(Text)
+    deducao_dependente: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    desconto_simplificado: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    isencao_ate: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    reducao_ate: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    reducao_a: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    reducao_b: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    observacao: Mapped[str | None] = mapped_column(String(255))
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 
 class Configuracao(Base):
