@@ -296,14 +296,45 @@ def s2300(e: Empresa, s: EmpresaSocio, amb: int, seq: int = 1) -> Evento:
     x.campos(info, ("codCateg", s.esocial_categoria or "723"), ("dtInicio", s.esocial_inicio.isoformat()), opcional=False)
     # cargoFuncao é obrigatório para 721/722/723 (nmCargo); localTrabGeral (estabelecimento onde o sócio exerce as
     # atividades) é obrigatório para essas categorias com início a partir de 22/01/2024 (S-1.3) e facultativo antes
-    comp = x.sub(info, "infoComplementares")
-    cf = x.sub(comp, "cargoFuncao")
+    _info_complementares_tsve(x, info, e, s)
+    return Evento("S-2300", s.cpf, f"Início TSVE - {s.nome}", None, ide, x.bytes())
+
+
+def _info_complementares_tsve(x: "_X", pai, e: Empresa, s: EmpresaSocio, valor: Decimal | None = None):
     cat = s.esocial_categoria or "723"
+    comp = x.sub(pai, "infoComplementares")
+    cf = x.sub(comp, "cargoFuncao")
     x.campos(cf, ("nmCargo", ((s.cargo or "").strip() or ("Sócio administrador" if cat == "723" else "Diretor"))[:100]),
              ("CBOCargo", s.cbo))
+    if valor is not None:
+        rem = x.sub(comp, "remuneracao")
+        x.campos(rem, ("vrSalFx", _v(valor)), ("undSalFixo", 5), opcional=False)  # 5 = por mês
     local = x.sub(comp, "localTrabGeral")
     x.campos(local, ("tpInsc", "1"), ("nrInsc", re.sub(r"\D", "", e.cnpj)), opcional=False)
-    return Evento("S-2300", s.cpf, f"Início TSVE - {s.nome}", None, ide, x.bytes())
+
+
+# ---------- S-2306 ----------
+def s2306(e: Empresa, s: EmpresaSocio, data: date, valor: Decimal, amb: int, seq: int = 1) -> Evento:
+    """v0.17.3: TSVE - alteração contratual (novo valor do pró-labore a partir de dtAlteracao)."""
+    pend = []
+    if not s.cpf:
+        pend.append(f"Sócio {s.nome}: informe o CPF")
+    if pend:
+        raise Pendencias(pend)
+    ide = gerar_id(e.cnpj, seq)
+    x = _X("evtTSVAltContr", ide)
+    _ide_evento(x, amb, retif=True)
+    _ide_empregador(x, e)
+    t = x.sub(x.evt, "ideTrabSemVinculo")
+    x.sub(t, "cpfTrab", s.cpf)
+    if s.esocial_matricula:
+        x.sub(t, "matricula", s.esocial_matricula)
+    else:
+        x.sub(t, "codCateg", s.esocial_categoria or "723")
+    info = x.sub(x.evt, "infoTSVAlteracao")
+    x.sub(info, "dtAlteracao", data.isoformat())
+    _info_complementares_tsve(x, info, e, s, valor)
+    return Evento("S-2306", s.cpf, f"Alteração TSVE - {s.nome}", None, ide, x.bytes())
 
 
 # ---------- S-1200 ----------

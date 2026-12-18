@@ -55,7 +55,7 @@ class ESocialFalso:
         corpo = ""
         for i, (id_evt, evt) in enumerate(self.lotes[prot], start=1):
             tipo = {"evtInfoEmpregador": "S-1000", "evtTabEstab": "S-1005", "evtTabRubrica": "S-1010",
-                    "evtTabLotacao": "S-1020", "evtTSVInicio": "S-2300", "evtRemun": "S-1200",
+                    "evtTabLotacao": "S-1020", "evtTSVInicio": "S-2300", "evtTSVAltContr": "S-2306", "evtRemun": "S-1200",
                     "evtPgtos": "S-1210", "evtFechaEvPer": "S-1299"}[evt]
             if tipo in self.rejeitar:
                 cod, desc = self.rejeitar.pop(tipo)

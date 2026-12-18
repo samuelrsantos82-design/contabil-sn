@@ -18,7 +18,7 @@ from tests.test_certificado import gera_pfx
 
 XSD = Path(__file__).parent / "xsd_esocial"
 ARQ_XSD = {"S-1000": "evtInfoEmpregador", "S-1005": "evtTabEstab", "S-1010": "evtTabRubrica", "S-1020": "evtTabLotacao",
-           "S-2300": "evtTSVInicio", "S-1200": "evtRemun", "S-1210": "evtPgtos", "S-1299": "evtFechaEvPer"}
+           "S-2300": "evtTSVInicio", "S-2306": "evtTSVAltContr", "S-1200": "evtRemun", "S-1210": "evtPgtos", "S-1299": "evtFechaEvPer"}
 _esquemas = {}
 
 

@@ -107,7 +107,8 @@ def gerar_pro_labore(dados: PedidoGerar, db: Session = Depends(get_db)):
         if not s.cpf or not s.valor_pro_labore:
             erros.append(f"{s.nome}: informe CPF e valor do pró-labore no Quadro Societário")
             continue
-        c = calcular(s.valor_pro_labore, comp, s.dependentes_irrf or 0, params)
+        from .folha import valor_vigente  # v0.17.3: valor vigente na competência (Alteração Pró-labore)
+        c = calcular(valor_vigente(db, s, comp) or s.valor_pro_labore, comp, s.dependentes_irrf or 0, params)
         p = db.scalar(select(ProLabore).where(ProLabore.empresa_id == s.empresa_id, ProLabore.cpf == s.cpf,
                                               ProLabore.competencia == comp))
         if p is None:
@@ -198,9 +199,32 @@ def _rub_json(r: EsocialRubrica) -> dict:
         "inicio_validade": r.inicio_validade.strftime("%Y-%m")}
 
 
+def _eventos_por_ref(db: Session, tipo: str) -> dict[tuple[int, str], list[EsocialEvento]]:
+    """Eventos de um tipo agrupados por (empresa, referência), na ordem de criação."""
+    grupos: dict[tuple[int, str], list[EsocialEvento]] = {}
+    for x in db.scalars(select(EsocialEvento).where(EsocialEvento.tipo == tipo).order_by(EsocialEvento.id)):
+        grupos.setdefault((x.empresa_id, x.referencia), []).append(x)
+    return grupos
+
+
+def _status_resumo(st: dict) -> dict:
+    return {k: st.get(k) for k in ("situacao", "recibo", "erro", "cd_resposta", "enviado_em", "importado")}
+
+
 @router.get("/rubricas")
 def listar_rubricas(db: Session = Depends(get_db)):
-    return [_rub_json(r) for r in db.scalars(select(EsocialRubrica).order_by(EsocialRubrica.tabela, EsocialRubrica.codigo))]
+    """v0.17.3: cada rubrica traz o status do S-1010 em cada empresa ativa (a tabela é enviada a todas)."""
+    grupos = _eventos_por_ref(db, "S-1010")
+    empresas = list(db.scalars(select(Empresa).where(Empresa.ativa.is_(True)).order_by(Empresa.codigo, Empresa.razao_social)))
+    saida = []
+    for r in db.scalars(select(EsocialRubrica).order_by(EsocialRubrica.tabela, EsocialRubrica.codigo)):
+        ref = f"{r.tabela}/{r.codigo}"[:60]
+        por = []
+        for e in empresas:
+            st = _estado_item({"tipo": "S-1010", "referencia": ref, "descricao": "", "pendencias": []}, grupos.get((e.id, ref), []))
+            por.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, **_status_resumo(st)})
+        saida.append({**_rub_json(r), "status": por})
+    return saida
 
 
 def _gravar_rubrica(db: Session, r: EsocialRubrica, d: DadosRubrica):
@@ -301,7 +325,13 @@ def listar_lotacoes(empresa_id: int | None = None, db: Session = Depends(get_db)
     q = select(EsocialLotacao).join(Empresa).order_by(Empresa.razao_social, EsocialLotacao.codigo)
     if empresa_id:
         q = q.where(EsocialLotacao.empresa_id == empresa_id)
-    return [_lot_json(l) for l in db.scalars(q)]
+    grupos = _eventos_por_ref(db, "S-1020")  # v0.17.3: status do S-1020 de cada lotação
+    saida = []
+    for l in db.scalars(q):
+        st = _estado_item({"tipo": "S-1020", "referencia": l.codigo, "descricao": "", "pendencias": []},
+                          grupos.get((l.empresa_id, l.codigo[:60]), []))
+        saida.append({**_lot_json(l), "status": _status_resumo(st)})
+    return saida
 
 
 def _gravar_lotacao(db: Session, l: EsocialLotacao, d: DadosLotacao):

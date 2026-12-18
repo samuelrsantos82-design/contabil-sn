@@ -35,7 +35,7 @@ def garantir_rubricas_padrao(db: Session):
 
 # ---------- importação de eventos (XML/ZIP) ----------
 EVENTOS_IMPORTAVEIS = {"evtInfoEmpregador": "S-1000", "evtTabEstab": "S-1005", "evtTabRubrica": "S-1010",
-                       "evtTabLotacao": "S-1020", "evtTSVInicio": "S-2300"}
+                       "evtTabLotacao": "S-1020", "evtTSVInicio": "S-2300", "evtTSVAltContr": "S-2306"}
 
 
 def _t(el, caminho: str) -> str | None:

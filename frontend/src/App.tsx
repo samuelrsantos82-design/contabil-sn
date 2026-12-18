@@ -24,6 +24,7 @@ import Tomadores from "./pages/Tomadores";
 import RadarPgdas from "./pages/RadarPgdas";
 import Defis from "./pages/Defis";
 import EmBreve from "./pages/EmBreve";
+import AlteracaoProLabore from "./pages/AlteracaoProLabore";
 import ConsumoApi from "./pages/ConsumoApi";
 import ProLabore from "./pages/ProLabore";
 import CalculoFolha from "./pages/CalculoFolha";
@@ -63,7 +64,7 @@ export default function App() {
                 <Route path="esocial" element={<RadarEsocial />} />
                 <Route path="trabalhista/pro-labore" element={<ProLabore />} />
                 <Route path="trabalhista/calculo-folha" element={<CalculoFolha />} />
-                <Route path="trabalhista/alteracao-pro-labore" element={<EmBreve grupo="Trabalhista" titulo="Alteração Pró-labore" />} />
+                <Route path="trabalhista/alteracao-pro-labore" element={<AlteracaoProLabore />} />
                 <Route path="trabalhista/lotacoes" element={<Lotacoes />} />
                 <Route path="trabalhista/rubricas" element={<Rubricas />} />
                 <Route path="trabalhista/eventos" element={<EventosEsocial />} />

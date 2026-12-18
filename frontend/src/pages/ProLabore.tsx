@@ -8,6 +8,7 @@ type S2300 = {
   situacao: "aceito" | "enviado" | "rejeitado" | "pendente" | "pronto"; recibo: string | null; erro: string | null;
   enviado_em: string | null; pendencias: string[]; importado?: boolean;
   ocorrencias: { codigo: string; descricao: string }[];
+  xml_id?: number | null; versao?: string | null; com_local_trabalho?: boolean;
 };
 type Linha = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; socio_id: number; socio: string; cpf: string | null;
@@ -60,10 +61,11 @@ export default function ProLabore() {
   const escolhidas = linhas.filter((l) => sel.has(l.socio_id));
   const empresasEscolhidas = [...new Set(escolhidas.map((l) => l.empresa_id))];
 
-  const enviar = async () => {
+  const enviar = () => enviarEmpresas(empresasEscolhidas);
+  const enviarEmpresas = async (empresas: number[]) => {
     setEnviando(true);
     try {
-      setResultado(await api.post<ResultadoEnvio>("/api/trabalhista/pro-labore/s2300/enviar", { empresas: empresasEscolhidas }));
+      setResultado(await api.post<ResultadoEnvio>("/api/trabalhista/pro-labore/s2300/enviar", { empresas }));
       await carregar();
     } catch (e) {
       avisar("erro", (e as Error).message);
@@ -173,13 +175,26 @@ export default function ProLabore() {
             <p className="text-slate-500">{vendo.razao_social}</p>
             <Selo cor={STATUS[vendo.s2300.situacao][1]}>{STATUS[vendo.s2300.situacao][0]}</Selo>
             {vendo.s2300.recibo && <p>Recibo <span className="font-mono">{vendo.s2300.recibo}</span>{vendo.s2300.importado && " (trazido do e-Social)"}</p>}
-            {vendo.s2300.enviado_em && <p className="text-xs text-slate-500">Enviado em {fmtDH(vendo.s2300.enviado_em)}</p>}
+            {vendo.s2300.enviado_em && <p className="text-xs text-slate-500">Último envio em {fmtDH(vendo.s2300.enviado_em)}{vendo.s2300.versao ? `, gerado pelo ${vendo.s2300.versao}` : ""}
+              {vendo.s2300.xml_id && <> · estabelecimento (localTrabGeral): <b>{vendo.s2300.com_local_trabalho ? "informado" : "não informado"}</b></>}</p>}
+            {vendo.s2300.situacao === "rejeitado" && vendo.s2300.xml_id && !vendo.s2300.com_local_trabalho && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sky-800">
+                Este erro é de um envio feito antes da correção (versão 0.17.1), sem o estabelecimento. Use <b>Enviar novamente</b>: o XML novo já leva o CNPJ do estabelecimento.
+              </div>
+            )}
             {vendo.s2300.erro && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">{vendo.s2300.erro}
               {vendo.s2300.ocorrencias.map((o) => <div key={o.codigo + o.descricao} className="mt-1 text-xs">{o.codigo} - {o.descricao}</div>)}</div>}
             {vendo.s2300.pendencias.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
               <p className="mb-1 font-medium">Falta para enviar:</p><ul className="list-disc pl-5">{vendo.s2300.pendencias.map((p) => <li key={p}>{p}</li>)}</ul></div>}
             {vendo.ultima_competencia && <p className="text-xs text-slate-500">Último pró-labore calculado: <span className="capitalize">{fmtComp(vendo.ultima_competencia)}</span></p>}
-            <div className="flex justify-end"><Botao onClick={() => setVendo(null)}>Fechar</Botao></div>
+            <div className="flex flex-wrap justify-end gap-2">
+              {vendo.s2300.xml_id && <Botao variante="secundario" onClick={() => window.open(`/api/trabalhista/eventos/xml/${vendo.s2300.xml_id}`, "_blank")}>Baixar XML enviado</Botao>}
+              {["rejeitado", "pronto"].includes(vendo.s2300.situacao) && (
+                <Botao icone={<Send className="h-4 w-4" />} carregando={enviando} onClick={async () => { const l = vendo; setVendo(null); await enviarEmpresas([l.empresa_id]); }}>
+                  {vendo.s2300.situacao === "rejeitado" ? "Enviar novamente" : "Enviar S-2300"}</Botao>
+              )}
+              <Botao variante={vendo.s2300.situacao === "rejeitado" ? "secundario" : "primario"} onClick={() => setVendo(null)}>Fechar</Botao>
+            </div>
           </div>
         )}
       </Modal>

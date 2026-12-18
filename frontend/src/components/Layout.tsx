@@ -64,7 +64,7 @@ export default function Layout() {
     { para: "/esocial", rotulo: "Radar e-Social", icone: Radar, grupo: "Trabalhista", descricao: "Acompanhamento mensal: S-1200, S-1210, S-1299 (fechamento) e DCTFWeb" },
     { para: "/trabalhista/pro-labore", rotulo: "Cadastro Pró-labore", icone: HandCoins, grupo: "Trabalhista", descricao: "Dados do pró-labore dos sócios e envio do S-2300" },
     { para: "/trabalhista/calculo-folha", rotulo: "Cálculo Folha", icone: Wallet, grupo: "Trabalhista", descricao: "Folha mensal do pró-labore: cálculo, eventos, holerite e DCTFWeb" },
-    { para: "/trabalhista/alteracao-pro-labore", rotulo: "Alteração Pró-labore", icone: FilePen, grupo: "Trabalhista", descricao: "Em breve" },
+    { para: "/trabalhista/alteracao-pro-labore", rotulo: "Alteração Pró-labore", icone: FilePen, grupo: "Trabalhista", descricao: "Novo valor do pró-labore e envio do S-2306" },
     { para: "/trabalhista/eventos", rotulo: "Eventos e-Social", icone: FileCode, grupo: "Trabalhista", descricao: "XML dos eventos e importação do e-Social" },
     { para: "/trabalhista/rubricas", rotulo: "Rubricas", icone: Receipt, grupo: "Trabalhista", descricao: "Tabela de rubricas (S-1010)" },
     { para: "/trabalhista/lotacoes", rotulo: "Lotação Tributária", icone: Layers, grupo: "Trabalhista", descricao: "FPAS e terceiros (S-1020)" },

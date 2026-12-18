@@ -3,10 +3,11 @@ import { Layers, Loader2, Pencil, Plus, Trash2, Wand2 } from "lucide-react";
 import { api, compararCodigo, fmtCnpj } from "../api";
 import { useApp } from "../contexto";
 import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
+import { SeloEsocial, StatusEvento } from "../components/StatusEsocial";
 
 type Lotacao = {
   id?: number; empresa_id: number; codigo: string; descricao: string | null; tipo: string; fpas: string; cod_terceiros: string;
-  inicio_validade: string; ativa: boolean; razao_social?: string; empresa_codigo?: string | null; cnpj?: string;
+  inicio_validade: string; ativa: boolean; razao_social?: string; empresa_codigo?: string | null; cnpj?: string; status?: StatusEvento;
 };
 
 /** Trabalhista › Lotação Tributária (S-1020): FPAS e terceiros de cada empresa. */
@@ -89,7 +90,7 @@ export default function Lotacoes() {
           : (
             <div className="overflow-x-auto">
               <table className="tabela">
-                <thead><tr><th>Empresa</th><th>CNPJ</th><th>Código</th><th>Descrição</th><th>Tipo</th><th>FPAS</th><th>Terceiros</th><th>Início</th><th className="w-20" /></tr></thead>
+                <thead><tr><th>Empresa</th><th>CNPJ</th><th>Código</th><th>Descrição</th><th>Tipo</th><th>FPAS</th><th>Terceiros</th><th>Início</th><th>Status e-Social</th><th className="w-20" /></tr></thead>
                 <tbody>
                   {visiveis.map((l) => (
                     <tr key={l.id} className={l.ativa ? "" : "opacity-50"}>
@@ -99,6 +100,7 @@ export default function Lotacoes() {
                       <td>{l.descricao || "—"}{!l.ativa && <span className="ml-2"><Selo>inativa</Selo></span>}</td>
                       <td className="font-mono text-xs">{l.tipo}</td><td className="font-mono text-xs">{l.fpas}</td><td className="font-mono text-xs">{l.cod_terceiros}</td>
                       <td className="tabular-nums">{l.inicio_validade.split("-").reverse().join("/")}</td>
+                      <td>{l.status ? <SeloEsocial st={l.status} /> : "—"}</td>
                       <td className="whitespace-nowrap pr-4 text-right">
                         <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-marca-600" title="Editar" onClick={() => setForm({ ...l })}><Pencil className="h-4 w-4" /></button>
                         <button className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600" title="Excluir" onClick={() => setRemover(l)}><Trash2 className="h-4 w-4" /></button>

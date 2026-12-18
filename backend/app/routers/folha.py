@@ -16,11 +16,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import (DocumentoDctfweb, Empresa, EmpresaSocio, EsocialEvento, EsocialRubrica, ProLabore,
+from ..models import (AlteracaoProLabore, DocumentoDctfweb, Empresa, EmpresaSocio, EsocialEvento, EsocialRubrica, ProLabore,
                       na_competencia, utc)
 from ..security import usuario_atual
 from ..services.datas_pagamento import PADRAO, REGRAS, data_pagamento
+from ..services import esocial_envio as envio
 from ..services import esocial_eventos as ev
+from ..services.esocial import assinar
 from ..services.holerite import DadosHolerite, holerite
 from ..services.integra_contador import ErroIntegra
 from ..services.prolabore import calcular
@@ -46,7 +48,14 @@ def _status_s2300(db: Session, e: Empresa, s: EmpresaSocio) -> dict:
     evts = list(db.scalars(select(EsocialEvento).where(EsocialEvento.empresa_id == e.id, EsocialEvento.tipo == "S-2300",
                                                        EsocialEvento.referencia == ref[:60]).order_by(EsocialEvento.id)))
     it = {"tipo": "S-2300", "referencia": ref, "descricao": f"Início TSVE - {s.nome}", "pendencias": ev.pendencias_socio(e, s)}
-    return tb._estado_item(it, evts)
+    st = tb._estado_item(it, evts)
+    # v0.17.3: qual XML foi enviado por último (para conferir a versão do sistema que o gerou e o conteúdo)
+    ultimo = next((x for x in reversed(evts) if x.situacao in ("enviado", "aceito", "rejeitado")), None)
+    st["xml_id"] = ultimo.id if ultimo else None
+    m = re.search(r"<verProc>([^<]*)</verProc>", ultimo.xml or "") if ultimo else None
+    st["versao"] = m.group(1) if m else None
+    st["com_local_trabalho"] = bool(ultimo and "<localTrabGeral>" in (ultimo.xml or ""))
+    return st
 
 
 # ======================= Cadastro Pró-labore =======================
@@ -193,8 +202,8 @@ def folha(competencia: str, db: Session = Depends(get_db)):
             if p:
                 calc = {"valor": str(p.valor), "inss": str(p.inss), "irrf": str(p.irrf), "liquido": str(p.liquido),
                         "data_pagamento": p.data_pagamento.isoformat() if p.data_pagamento else None, "avisos": []}
-            elif s.valor_pro_labore:
-                c = calcular(s.valor_pro_labore, comp, s.dependentes_irrf or 0, params)
+            elif valor_vigente(db, s, comp):
+                c = calcular(valor_vigente(db, s, comp), comp, s.dependentes_irrf or 0, params)
                 calc = {"valor": str(c.valor), "inss": str(c.inss), "irrf": str(c.irrf), "liquido": str(c.liquido),
                         "data_pagamento": data_pagamento(s.pagamento_pro_labore, comp).isoformat(), "avisos": c.avisos}
             else:
@@ -480,3 +489,163 @@ def baixar(d: PedidoBaixar, db: Session = Depends(get_db)):
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(pasta)}.zip",
         "X-Folha-Arquivos": str(len(arquivos)), "X-Folha-Erros": str(len(erros)),
         "Access-Control-Expose-Headers": "Content-Disposition, X-Folha-Arquivos, X-Folha-Erros"})
+
+
+# ======================= Alteração Pró-labore (v0.17.3) =======================
+def valor_vigente(db: Session, s: EmpresaSocio, comp: date) -> Decimal | None:
+    """Valor do pró-labore na competência: o atual, a não ser que uma alteração comece depois do mês
+    (então vale o valor anterior à primeira alteração posterior)."""
+    fim = tb._ultimo_dia(comp)
+    prox = db.scalar(select(AlteracaoProLabore).where(AlteracaoProLabore.socio_id == s.id, AlteracaoProLabore.data > fim)
+                     .order_by(AlteracaoProLabore.data, AlteracaoProLabore.id).limit(1))
+    return prox.valor_anterior if prox else s.valor_pro_labore
+
+
+def _status_alteracao(db: Session, e: Empresa, s: EmpresaSocio, a: AlteracaoProLabore) -> dict:
+    ref = f"alt/{a.id}"
+    evts = list(db.scalars(select(EsocialEvento).where(EsocialEvento.empresa_id == e.id, EsocialEvento.tipo == "S-2306",
+                                                       EsocialEvento.referencia == ref).order_by(EsocialEvento.id)))
+    pend = [] if s.cpf else [f"Sócio {s.nome}: informe o CPF"]
+    st = tb._estado_item({"tipo": "S-2306", "referencia": ref, "descricao": f"Alteração TSVE - {s.nome}", "pendencias": pend}, evts)
+    ultimo = next((x for x in reversed(evts) if x.situacao in ("enviado", "aceito", "rejeitado")), None)
+    st["xml_id"] = ultimo.id if ultimo else None
+    return st
+
+
+def _alt_json(db: Session, e: Empresa, s: EmpresaSocio, a: AlteracaoProLabore) -> dict:
+    return {"id": a.id, "data": a.data.isoformat(), "valor_anterior": str(a.valor_anterior), "valor_novo": str(a.valor_novo),
+            "criado_em": utc(a.criado_em), "status": _status_alteracao(db, e, s, a)}
+
+
+@router.get("/pro-labore/alteracoes")
+def listar_alteracoes(db: Session = Depends(get_db)):
+    """Sócios com pró-labore, o valor atual e o histórico de alterações com o status do S-2306."""
+    q = (select(EmpresaSocio, Empresa).join(Empresa, Empresa.id == EmpresaSocio.empresa_id)
+         .where(EmpresaSocio.tem_pro_labore.is_(True), Empresa.ativa.is_(True))
+         .order_by(Empresa.codigo, Empresa.razao_social, EmpresaSocio.ordem))
+    linhas = []
+    for s, e in db.execute(q):
+        alts = list(db.scalars(select(AlteracaoProLabore).where(AlteracaoProLabore.socio_id == s.id)
+                               .order_by(AlteracaoProLabore.data.desc(), AlteracaoProLabore.id.desc())))
+        linhas.append({
+            "empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
+            "socio_id": s.id, "socio": s.nome, "cpf": s.cpf,
+            "valor": str(s.valor_pro_labore) if s.valor_pro_labore else None,
+            "inicio": s.esocial_inicio.isoformat() if s.esocial_inicio else None,
+            "s2300": _status_s2300(db, e, s)["situacao"],
+            "alteracoes": [_alt_json(db, e, s, a) for a in alts],
+        })
+    return {"linhas": linhas}
+
+
+class PedidoAlteracao(BaseModel):
+    socio_ids: list[int]
+    valor: Decimal
+    data: date
+
+
+@router.post("/pro-labore/alteracoes")
+def criar_alteracoes(d: PedidoAlteracao, db: Session = Depends(get_db)):
+    """Altera o valor do pró-labore a partir da data (um sócio ou vários de uma vez). O valor do cadastro passa a
+    ser o novo; os meses antes da data continuam com o valor anterior no cálculo."""
+    if d.valor is None or d.valor <= 0:
+        raise HTTPException(400, "Informe o novo valor do pró-labore (maior que zero)")
+    if d.valor.as_tuple().exponent < -2:
+        raise HTTPException(400, "Valor do pró-labore com no máximo 2 casas decimais")
+    if not d.socio_ids:
+        raise HTTPException(400, "Selecione ao menos um sócio")
+    criadas, erros = [], []
+    for sid in dict.fromkeys(d.socio_ids):
+        s = db.get(EmpresaSocio, sid)
+        if not s or not s.tem_pro_labore:
+            erros.append(f"Sócio {sid}: sem pró-labore no Quadro Societário")
+            continue
+        if s.esocial_inicio and d.data <= s.esocial_inicio:
+            erros.append(f"{s.nome}: a data da alteração deve ser depois do início do pró-labore ({s.esocial_inicio:%d/%m/%Y})")
+            continue
+        ultima = db.scalar(select(AlteracaoProLabore).where(AlteracaoProLabore.socio_id == s.id)
+                           .order_by(AlteracaoProLabore.data.desc()).limit(1))
+        if ultima and d.data <= ultima.data:
+            erros.append(f"{s.nome}: já existe alteração em {ultima.data:%d/%m/%Y}; a nova deve ser depois dela")
+            continue
+        if s.valor_pro_labore is not None and Decimal(s.valor_pro_labore) == d.valor:
+            erros.append(f"{s.nome}: o valor atual já é {d.valor:.2f}".replace(".", ","))
+            continue
+        a = AlteracaoProLabore(empresa_id=s.empresa_id, socio_id=s.id, data=d.data,
+                               valor_anterior=s.valor_pro_labore or Decimal(0), valor_novo=d.valor)
+        db.add(a)
+        s.valor_pro_labore = d.valor
+        db.flush()
+        criadas.append({"id": a.id, "socio": s.nome, "empresa_id": s.empresa_id})
+    db.commit()
+    return {"criadas": criadas, "erros": erros}
+
+
+@router.delete("/pro-labore/alteracoes/{aid}")
+def excluir_alteracao(aid: int, db: Session = Depends(get_db)):
+    a = db.get(AlteracaoProLabore, aid)
+    if not a:
+        raise HTTPException(404, "Alteração não encontrada")
+    s, e = db.get(EmpresaSocio, a.socio_id), db.get(Empresa, a.empresa_id)
+    st = _status_alteracao(db, e, s, a)["situacao"]
+    if st in ("aceito", "enviado"):
+        raise HTTPException(400, "Esta alteração já foi enviada ao e-Social e não pode ser excluída aqui")
+    posterior = db.scalar(select(AlteracaoProLabore).where(AlteracaoProLabore.socio_id == a.socio_id,
+                                                           AlteracaoProLabore.data > a.data).limit(1))
+    if posterior:
+        raise HTTPException(400, "Exclua antes as alterações posteriores deste sócio")
+    s.valor_pro_labore = a.valor_anterior
+    db.delete(a)
+    db.commit()
+    return {"ok": True}
+
+
+class PedidoEnviarAlteracoes(BaseModel):
+    ids: list[int]
+
+
+@router.post("/pro-labore/alteracoes/enviar")
+def enviar_alteracoes(d: PedidoEnviarAlteracoes, db: Session = Depends(get_db)):
+    """Envia o S-2306 das alterações escolhidas (um lote por empresa). Exige o S-2300 do sócio aceito."""
+    por_empresa: dict[int, list[AlteracaoProLabore]] = {}
+    for aid in dict.fromkeys(d.ids):
+        a = db.get(AlteracaoProLabore, aid)
+        if a:
+            por_empresa.setdefault(a.empresa_id, []).append(a)
+    res = []
+    for eid, alts in por_empresa.items():
+        e = db.get(Empresa, eid)
+        try:
+            ssl_ctx, (chave, cert_pem), transmissor = tb._conexao(db, e)
+            amb = tb._amb(db)
+            novos, avisos = [], []
+            for seq, a in enumerate(sorted(alts, key=lambda x: x.data), start=1):
+                s = db.get(EmpresaSocio, a.socio_id)
+                st = _status_alteracao(db, e, s, a)["situacao"]
+                if st in ("aceito", "enviado"):
+                    avisos.append(f"{s.nome}: alteração de {a.data:%d/%m/%Y} já {'aceita' if st == 'aceito' else 'enviada'}")
+                    continue
+                if _status_s2300(db, e, s)["situacao"] != "aceito":
+                    avisos.append(f"{s.nome}: o S-2300 (início) precisa estar aceito no e-Social antes da alteração")
+                    continue
+                try:
+                    evt = ev.s2306(e, s, a.data, a.valor_novo, amb, seq)
+                except ev.Pendencias as p:
+                    avisos.append("; ".join(p.itens))
+                    continue
+                xml = assinar(evt.xml, chave, cert_pem)
+                x = EsocialEvento(empresa_id=e.id, tipo="S-2306", referencia=f"alt/{a.id}", descricao=evt.descricao[:200],
+                                  competencia=None, id_evento=evt.id_evento, xml=xml.decode(), assinado=True)
+                db.add(x)
+                novos.append((x, xml))
+            if not novos:
+                res.append({"empresa_id": e.id, "razao_social": e.razao_social, "ok": False,
+                            "mensagem": " | ".join(avisos) or "Nada a enviar"})
+                continue
+            r = tb._transmitir(db, e, date.today().replace(day=1), envio.FASE_ALTERACAO, novos, ssl_ctx, transmissor, amb)
+            msg = r["mensagem"] + (" | " + " | ".join(avisos) if avisos else "")
+            res.append({"empresa_id": e.id, "razao_social": e.razao_social, "ok": r["ok"], "mensagem": msg})
+        except HTTPException as ex:
+            db.rollback()
+            res.append({"empresa_id": e.id, "razao_social": e.razao_social, "ok": False, "mensagem": str(ex.detail)})
+    return {"enviados": sum(1 for r in res if r["ok"]), "erros": sum(1 for r in res if not r["ok"]), "resultados": res}
