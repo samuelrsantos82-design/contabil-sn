@@ -423,6 +423,13 @@ class Servico(Base):
     fator_r: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     observacao: Mapped[str | None] = mapped_column(String(400))
     origem: Mapped[str | None] = mapped_column(String(10))  # manual | nota
+    # v0.18.2: quem definiu o anexo (manual | analista) e a última sugestão do Analista de IA
+    classificado_por: Mapped[str | None] = mapped_column(String(10))
+    ia_anexo: Mapped[str | None] = mapped_column(String(3))
+    ia_fator_r: Mapped[bool | None] = mapped_column(Boolean)
+    ia_justificativa: Mapped[str | None] = mapped_column(String(600))
+    ia_confianca: Mapped[str | None] = mapped_column(String(5))
+    ia_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
