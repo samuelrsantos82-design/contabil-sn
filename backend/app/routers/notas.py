@@ -159,17 +159,43 @@ def _publica(n: NotaFiscal):
         "manual": n.chave_acesso.startswith(PREFIXO_MANUAL)}
 
 
-@router.get("/empresas/{eid}/notas")
-def listar(eid: int, competencia: str | None = None, tipo: str | None = None, db: Session = Depends(get_db)):
+def _filtradas(db: Session, eid: int, competencia: str | None, tipo: str | None, inicio: str | None, fim: str | None,
+               empresas: str | None = None) -> list[NotaFiscal]:
+    """Notas da tela. v0.17.6: com data início/fim filtra pela data de emissão (dia no horário de Brasília)
+    e ignora a competência; empresas = lista de ids (filtro do menu lateral) quando eid = 0."""
+    from datetime import timedelta
     q = select(NotaFiscal)
     if eid:  # 0 = todas as empresas
         q = q.where(NotaFiscal.empresa_id == eid)
-    if competencia:
+    elif empresas:
+        ids = [int(x) for x in empresas.split(",") if x.strip().isdigit()]
+        q = q.where(NotaFiscal.empresa_id.in_(ids))
+    if inicio or fim:
+        try:
+            ini = date.fromisoformat(inicio) if inicio else None
+            fi = date.fromisoformat(fim) if fim else None
+        except ValueError:
+            raise HTTPException(400, "Datas no formato AAAA-MM-DD")
+        if ini and fi and ini > fi:
+            raise HTTPException(400, "A data início deve ser antes da data fim")
+        # a data de emissão fica gravada com o horário do XML (Brasília), sem fuso
+        if ini:
+            q = q.where(NotaFiscal.data_emissao >= datetime(ini.year, ini.month, ini.day))
+        if fi:
+            d = fi + timedelta(days=1)
+            q = q.where(NotaFiscal.data_emissao < datetime(d.year, d.month, d.day))
+    elif competencia:
         ano, mes = map(int, competencia.split("-"))
         q = q.where(extract("year", NotaFiscal.competencia) == ano, extract("month", NotaFiscal.competencia) == mes)
     if tipo:
         q = q.where(NotaFiscal.tipo == tipo)
-    notas = list(db.scalars(q.order_by(NotaFiscal.data_emissao.desc())))
+    return list(db.scalars(q.order_by(NotaFiscal.data_emissao.desc())))
+
+
+@router.get("/empresas/{eid}/notas")
+def listar(eid: int, competencia: str | None = None, tipo: str | None = None, inicio: str | None = None,
+           fim: str | None = None, empresas: str | None = None, db: Session = Depends(get_db)):
+    notas = _filtradas(db, eid, competencia, tipo, inicio, fim, empresas)
     validas = [n for n in notas if not n.cancelada]
     return {
         "notas": [_publica(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
@@ -181,6 +207,64 @@ def listar(eid: int, competencia: str | None = None, tipo: str | None = None, db
             "valor_iss": str(sum((n.valor_iss for n in validas), Decimal(0))),
         },
     }
+
+
+@router.get("/empresas/{eid}/notas/exportar")
+def exportar(eid: int, competencia: str | None = None, tipo: str | None = None, inicio: str | None = None,
+             fim: str | None = None, empresas: str | None = None, db: Session = Depends(get_db)):
+    """v0.17.6: a tabela de notas da tela em Excel."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    notas = _filtradas(db, eid, competencia, tipo, inicio, fim, empresas)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Notas"
+    recebida = tipo == "recebida"
+    cab = ["Empresa", "CNPJ da empresa", "Nº", "Emissão", "Competência", "Prestador" if recebida else "Tomador",
+           "CPF/CNPJ", "Código do serviço", "Serviço", "Valor do serviço", "ISS", "ISS retido", "Valor líquido",
+           "Anexo", "Situação", "Chave de acesso"]
+    ws.append(cab)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="4C1D95")
+    for n in notas:
+        emi = n.data_emissao.replace(tzinfo=None) if n.data_emissao else None  # horário do XML (Brasília)
+        ws.append([n.empresa.razao_social, n.empresa.cnpj, n.numero, emi, n.competencia.strftime("%m/%Y") if n.competencia else None,
+                   n.prestador_nome if recebida else n.tomador_nome, n.prestador_doc if recebida else n.tomador_doc,
+                   n.codigo_servico, n.descricao_servico, float(n.valor_servico), float(n.valor_iss), "Sim" if n.iss_retido else "Não",
+                   float(n.valor_liquido), n.anexo or "padrão", "Cancelada" if n.cancelada else "Normal", n.chave_acesso])
+        ws.cell(ws.max_row, 4).number_format = "dd/mm/yyyy hh:mm"
+        for col in (10, 11, 13):
+            ws.cell(ws.max_row, col).number_format = "#,##0.00"
+    for col, larg in zip("ABCDEFGHIJKLMNOP", [36, 18, 10, 17, 12, 36, 18, 12, 50, 15, 12, 10, 15, 9, 11, 52]):
+        ws.column_dimensions[col].width = larg
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="notas_fiscais.xlsx"'})
+
+
+@router.get("/empresas/{eid}/notas/lote-xml")
+def lote_xml(eid: int, competencia: str | None = None, tipo: str | None = None, inicio: str | None = None,
+             fim: str | None = None, empresas: str | None = None, ids: str | None = None, db: Session = Depends(get_db)):
+    """v0.17.6: XML de todas as notas da tela num ZIP (uma pasta por empresa quando há mais de uma)."""
+    notas = [n for n in _filtradas(db, eid, competencia, tipo, inicio, fim, empresas)
+             if not n.chave_acesso.startswith(PREFIXO_MANUAL)]
+    if ids:
+        quero = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        notas = [n for n in notas if n.id in quero]
+    if not notas:
+        raise HTTPException(404, "Nenhuma nota com XML neste filtro")
+    varias = len({n.empresa_id for n in notas}) > 1
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in notas:
+            pasta = f"{n.empresa.codigo or n.empresa_id} - {n.empresa.razao_social}"[:80].replace("/", "-") + "/" if varias else ""
+            z.writestr(f"{pasta}NFSe_{n.numero or n.id}_{n.chave_acesso}.xml", n.xml)
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="notas_xml.zip"'})
 
 
 @router.get("/empresas/{eid}/competencias")
@@ -219,6 +303,17 @@ def baixar_xml(nid: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "Nota lançada manualmente: não tem XML")
     return Response(n.xml, media_type="application/xml",
                     headers={"Content-Disposition": f'attachment; filename="NFSe_{n.chave_acesso}.xml"'})
+
+
+@router.get("/notas/{nid}/pdf")
+def baixar_pdf(nid: int, db: Session = Depends(get_db)):
+    """v0.17.6: PDF (espelho) da nota, gerado a partir dos dados guardados."""
+    from ..services.nfse_pdf import pdf_nfse
+    n = db.get(NotaFiscal, nid)
+    if not n:
+        raise HTTPException(404, "Nota não encontrada")
+    return Response(pdf_nfse(n), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="NFSe_{n.numero or n.id}.pdf"'})
 
 
 # ---- Lançamento manual (colar da planilha) ----

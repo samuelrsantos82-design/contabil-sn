@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CloudDownload, FileText, Upload, Download, PlugZap, CheckCircle2, XCircle, PenLine, Trash2 } from "lucide-react";
+import { CloudDownload, FileText, Upload, PlugZap, CheckCircle2, XCircle, PenLine, Trash2, FileSpreadsheet, FolderDown, CalendarRange } from "lucide-react";
 import LancamentoManual from "../components/LancamentoManual";
-import { api, brl, fmtCnpj, fmtComp, fmtData, Nota } from "../api";
+import { api, baixar, brl, fmtCnpj, fmtComp, fmtData, Nota } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 
@@ -30,13 +30,25 @@ export default function Notas() {
   const [teste, setTeste] = useState<Teste | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(false);
+  // v0.17.6: período por data de emissão (quando preenchido, vale no lugar da competência)
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [baixando, setBaixando] = useState("");
+  const periodo = !!(inicio || fim);
+  const params = () => new URLSearchParams({
+    ...(periodo ? { ...(inicio && { inicio }), ...(fim && { fim }) } : { competencia: comp }), ...(tipo && { tipo }),
+    ...(eid === 0 && filtroEmpresas ? { empresas: filtroEmpresas.join(",") } : {}),
+  });
+  const rotuloPeriodo = periodo
+    ? `${inicio ? inicio.split("-").reverse().join("/") : "início"} a ${fim ? fim.split("-").reverse().join("/") : "hoje"}`
+    : fmtComp(comp);
 
   const carregar = useCallback(async () => {
     if (eid === undefined) return;
     const cs = await api.get<string[]>(`/api/empresas/${eid}/competencias`);
     setComps(cs);
-    const qs = new URLSearchParams({ competencia: comp, ...(tipo && { tipo }) });
-    const r = await api.get<Resp>(`/api/empresas/${eid}/notas?${qs}`);
+    if (inicio && fim && inicio > fim) return;
+    const r = await api.get<Resp>(`/api/empresas/${eid}/notas?${params()}`);
     if (eid === 0 && filtroEmpresas) {
       // filtro do menu lateral com algumas empresas: a lista e os totais ficam só com elas
       const notas = r.notas.filter((n) => n.empresa_id !== undefined && naSelecao(n.empresa_id));
@@ -44,7 +56,20 @@ export default function Notas() {
       const soma = (k: "valor_servico" | "valor_iss") => validas.reduce((t, n) => t + Number(n[k] || 0), 0).toFixed(2);
       setDados({ notas, totais: { quantidade: notas.length, canceladas: notas.length - validas.length, valor_servico: soma("valor_servico"), valor_iss: soma("valor_iss") } });
     } else setDados(r);
-  }, [eid, comp, tipo, filtroEmpresas, naSelecao]);
+  }, [eid, comp, tipo, filtroEmpresas, naSelecao, inicio, fim]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const exportar = async () => {
+    setBaixando("excel");
+    try { await baixar(`/api/empresas/${eid}/notas/exportar?${params()}`, `notas_${tipo}_${periodo ? `${inicio || "inicio"}_a_${fim || "hoje"}` : comp}.xlsx`); }
+    catch (e) { avisar("erro", (e as Error).message); } finally { setBaixando(""); }
+  };
+  const lote = async () => {
+    setBaixando("lote");
+    const ids = (dados?.notas ?? []).filter((n) => !n.manual).map((n) => n.id).join(",");
+    try { await baixar(`/api/empresas/${eid}/notas/lote-xml?${params()}&ids=${ids}`, `notas_xml_${periodo ? `${inicio || "inicio"}_a_${fim || "hoje"}` : comp}.zip`); }
+    catch (e) { avisar("erro", (e as Error).message); } finally { setBaixando(""); }
+  };
+  const comXml = (dados?.notas ?? []).filter((n) => !n.manual).length;
 
   useEffect(() => { carregar(); }, [carregar]);
 
@@ -194,12 +219,25 @@ export default function Notas() {
             <button key={v} onClick={() => setTipo(v)} className={`rounded-md px-3 py-1.5 text-sm ${tipo === v ? "bg-marca-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{r}</button>
           ))}
         </div>
-        {comps.length > 0 && (
+        <div className="flex items-center gap-2 text-sm text-slate-500" title="Filtra pela data de emissão; vale no lugar da competência">
+          <CalendarRange className="h-4 w-4" />
+          <input type="date" className="input w-40! py-1.5" value={inicio} max={fim || undefined} onChange={(e) => setInicio(e.target.value)} aria-label="Data início" />
+          <span>até</span>
+          <input type="date" className="input w-40! py-1.5" value={fim} min={inicio || undefined} onChange={(e) => setFim(e.target.value)} aria-label="Data fim" />
+          {periodo && <button className="text-xs font-medium text-marca-600 hover:underline" onClick={() => { setInicio(""); setFim(""); }}>limpar</button>}
+        </div>
+        {comps.length > 0 && !periodo && (
           <div className="w-56" title="Troca a competência só nesta tela"><select className="input" value={comps.includes(comp) ? comp : ""} onChange={(e) => e.target.value && setComp(e.target.value)}>
             {!comps.includes(comp) && <option value="">Ir para mês com notas…</option>}
             {comps.map((c) => <option key={c} value={c} className="capitalize">{fmtComp(c)} (tem notas)</option>)}
           </select></div>
         )}
+        <div className="flex gap-2">
+          <Botao variante="secundario" icone={<FileSpreadsheet className="h-4 w-4" />} carregando={baixando === "excel"} disabled={!dados?.notas.length}
+            onClick={exportar} title="Baixa a tabela de notas desta tela em Excel">Exportar</Botao>
+          <Botao variante="secundario" icone={<FolderDown className="h-4 w-4" />} carregando={baixando === "lote"} disabled={comXml < 2}
+            onClick={lote} title={comXml < 2 ? "Precisa de mais de uma nota com XML na tela" : `Baixa o XML das ${comXml} notas da tela num ZIP`}>Lote</Botao>
+        </div>
         {dados && (
           <div className="ml-auto flex gap-6 text-sm">
             <span><span className="text-slate-500">Notas:</span> <b>{dados.totais.quantidade}</b>{dados.totais.canceladas > 0 && <span className="text-rose-500"> ({dados.totais.canceladas} canc.)</span>}</span>
@@ -211,11 +249,11 @@ export default function Notas() {
 
       <Cartao>
         {!dados || dados.notas.length === 0 ? (
-          <Vazio icone={<FileText />} titulo={`Nenhuma nota em ${fmtComp(comp)}`} texto="Busque no Portal Nacional (com o certificado do escritório, por procuração) ou importe arquivos XML." />
+          <Vazio icone={<FileText />} titulo={periodo ? `Nenhuma nota de ${rotuloPeriodo}` : `Nenhuma nota em ${fmtComp(comp)}`} texto="Busque no Portal Nacional (com o certificado do escritório, por procuração) ou importe arquivos XML." />
         ) : (
           <div className="-m-5 overflow-x-auto">
             <table className="tabela">
-              <thead><tr>{todas && <th>Empresa</th>}<th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th>Anexo</th>}<th></th></tr></thead>
+              <thead><tr>{todas && <th>Empresa</th>}<th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th title="Anexo do Simples Nacional usado no cálculo do DAS desta nota. Padrão = o anexo do cadastro da empresa">Anexo do Simples</th>}<th>Baixar</th></tr></thead>
               <tbody>
                 {dados.notas.map((n) => (
                   <tr key={n.id} className={n.cancelada ? "opacity-50" : ""}>
@@ -228,15 +266,20 @@ export default function Notas() {
                     <td>{n.iss_retido ? <Selo cor="amarelo">retido</Selo> : <span className="tabular-nums">{brl(n.valor_iss)}</span>}</td>
                     {tipo === "emitida" && (
                       <td>
-                        <select className="rounded border border-slate-200 px-1 py-0.5 text-xs" value={n.anexo ?? ""} onChange={(e) => mudarAnexo(n, e.target.value)}>
-                          <option value="">padrão</option>
-                          {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>{a}</option>)}
+                        <select className="rounded border border-slate-200 px-1 py-0.5 text-xs" value={n.anexo ?? ""} onChange={(e) => mudarAnexo(n, e.target.value)}
+                          title="Anexo do Simples usado no DAS desta nota. Troque só se esta nota for de uma atividade de outro anexo">
+                          <option value="">Padrão da empresa</option>
+                          {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
                         </select>
                       </td>
                     )}
-                    <td>{n.manual
-                      ? <button onClick={() => excluir(n)} className="text-slate-400 hover:text-rose-600" title="Excluir nota lançada manualmente"><Trash2 className="h-4 w-4" /></button>
-                      : <a href={`/api/notas/${n.id}/xml`} className="text-slate-400 hover:text-marca-600" title="Baixar XML"><Download className="h-4 w-4" /></a>}</td>
+                    <td className="whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1">
+                        {!n.manual && <a href={`/api/notas/${n.id}/xml`} className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-marca-300 hover:text-marca-700" title="Baixar o XML da nota">XML</a>}
+                        <a href={`/api/notas/${n.id}/pdf`} className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-marca-300 hover:text-marca-700" title="Baixar a nota em PDF (espelho gerado pelo sistema)">PDF</a>
+                        {n.manual && <button onClick={() => excluir(n)} className="ml-1 text-slate-400 hover:text-rose-600" title="Excluir nota lançada manualmente"><Trash2 className="h-4 w-4" /></button>}
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
