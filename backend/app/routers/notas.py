@@ -15,6 +15,7 @@ from ..models import ConfigIntegra, Empresa, NotaFiscal, utc
 from ..security import decifra, usuario_atual
 from ..services.nfse_adn import ErroADN, baixar_com_certificado, diagnosticar
 from ..services.nfse_parser import chave_cancelada, ler_nfse
+from ..services import servicos as svc
 from ..services.tomadores import registrar, registrar_da_nota
 
 router = APIRouter(prefix="/api", tags=["notas"], dependencies=[Depends(usuario_atual)])
@@ -53,6 +54,7 @@ def gravar_xml(db: Session, e: Empresa, xml: str, nsu: int | None = None) -> str
     n = NotaFiscal(empresa_id=e.id, nsu=nsu, tipo=tipo, xml=xml, **d.__dict__)
     db.add(n)
     registrar_da_nota(db, n)
+    svc.registrar_da_nota(db, n)  # v0.18.0: cadastro automático do serviço
     return "nova"
 
 
@@ -159,6 +161,28 @@ def _publica(n: NotaFiscal):
         "manual": n.chave_acesso.startswith(PREFIXO_MANUAL)}
 
 
+class _AnexosTela:
+    """v0.18.0: anexo do Simples que cada nota segue pela regra da empresa (só para mostrar;
+    o Fator R do mês é decidido na apuração)."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.servicos = svc.mapa(db)
+        self.rvs: dict[int, svc.Resolvedor] = {}
+
+    def __call__(self, n: NotaFiscal) -> dict:
+        if n.tipo != "emitida":
+            return {}
+        rv = self.rvs.get(n.empresa_id)
+        if rv is None:
+            rv = self.rvs[n.empresa_id] = svc.Resolvedor(self.db, n.empresa, servicos=self.servicos)
+        a = rv.da_nota(n)
+        exibe = "III ou V (Fator R)" if a.fator_r else f"Anexo {a.anexo}"
+        return {"anexo_exibe": exibe, "anexo_origem": a.origem,
+                "anexo_regra": "servico" if rv.por_servico else "padrao",
+                "servico_codigo": a.servico.codigo if a.servico else None}
+
+
 def _filtradas(db: Session, eid: int, competencia: str | None, tipo: str | None, inicio: str | None, fim: str | None,
                empresas: str | None = None) -> list[NotaFiscal]:
     """Notas da tela. v0.17.6: com data início/fim filtra pela data de emissão (dia no horário de Brasília)
@@ -197,9 +221,10 @@ def listar(eid: int, competencia: str | None = None, tipo: str | None = None, in
            fim: str | None = None, empresas: str | None = None, db: Session = Depends(get_db)):
     notas = _filtradas(db, eid, competencia, tipo, inicio, fim, empresas)
     validas = [n for n in notas if not n.cancelada]
+    anexos = _AnexosTela(db)
     return {
-        "notas": [_publica(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
-                                 if not eid else {}) for n in notas],
+        "notas": [_publica(n) | anexos(n) | ({"empresa_id": n.empresa_id, "empresa_nome": n.empresa.razao_social}
+                                             if not eid else {}) for n in notas],
         "totais": {
             "quantidade": len(notas),
             "canceladas": len(notas) - len(validas),
@@ -227,12 +252,13 @@ def exportar(eid: int, competencia: str | None = None, tipo: str | None = None, 
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="4C1D95")
+    anexos = _AnexosTela(db)
     for n in notas:
         emi = n.data_emissao.replace(tzinfo=None) if n.data_emissao else None  # horário do XML (Brasília)
         ws.append([n.empresa.razao_social, n.empresa.cnpj, n.numero, emi, n.competencia.strftime("%m/%Y") if n.competencia else None,
                    n.prestador_nome if recebida else n.tomador_nome, n.prestador_doc if recebida else n.tomador_doc,
                    n.codigo_servico, n.descricao_servico, float(n.valor_servico), float(n.valor_iss), "Sim" if n.iss_retido else "Não",
-                   float(n.valor_liquido), n.anexo or "padrão", "Cancelada" if n.cancelada else "Normal", n.chave_acesso])
+                   float(n.valor_liquido), anexos(n).get("anexo_exibe", ""), "Cancelada" if n.cancelada else "Normal", n.chave_acesso])
         ws.cell(ws.max_row, 4).number_format = "dd/mm/yyyy hh:mm"
         for col in (10, 11, 13):
             ws.cell(ws.max_row, col).number_format = "#,##0.00"
@@ -291,7 +317,7 @@ def alterar_nota(nid: int, dados: AlteraNota, db: Session = Depends(get_db)):
         raise HTTPException(400, "Anexo inválido")
     n.anexo = dados.anexo
     db.commit()
-    return _publica(n)
+    return _publica(n) | _AnexosTela(db)(n)
 
 
 @router.get("/notas/{nid}/xml")

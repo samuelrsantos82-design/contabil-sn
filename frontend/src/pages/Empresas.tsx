@@ -112,7 +112,7 @@ export default function Empresas() {
                         <td className="whitespace-nowrap font-mono text-xs">{fmtCnpj(e.cnpj)}</td>
                         <td className="max-w-72">{p ? <><p className="font-mono text-xs">{p.formatado}</p><p className="truncate text-xs text-slate-500" title={p.descricao ?? ""}>{p.descricao}</p></> : <Selo cor="amarelo">sem CNAE</Selo>}
                           {(e.cnaes?.length ?? 0) > 1 && <p className="text-xs text-slate-400">+{(e.cnaes!.length - 1)} secundário(s)</p>}</td>
-                        <td><Selo cor="azul">{e.fator_r ? "III ou V (Fator R)" : `Anexo ${e.anexo_padrao}`}</Selo>{e.anexo_manual && <p className="mt-0.5 text-[11px] text-slate-400">definido à mão</p>}</td>
+                        <td><Selo cor="azul">{e.fator_r ? "III ou V (Fator R)" : `Anexo ${e.anexo_padrao}`}</Selo>{e.anexo_manual && <p className="mt-0.5 text-[11px] text-slate-400">definido à mão</p>}{e.tributacao_anexo === "servico" && <p className="mt-0.5 text-[11px] text-marca-600">conforme anexo do serviço</p>}</td>
                         <td>{e.total_notas}</td>
                         <td className="whitespace-nowrap text-right">
                           <Botao variante="fantasma" onClick={() => atualizarCnpj(e)} title="Atualizar dados pela Receita"><RefreshCw className="h-4 w-4" /></Botao>

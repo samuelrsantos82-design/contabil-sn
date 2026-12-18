@@ -1,0 +1,218 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { BriefcaseBusiness, FileSearch, Info, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { api } from "../api";
+import { Botao, Cabecalho, Campo, Cartao, Modal, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
+
+/** v0.18.0: cadastro de serviços (código de tributação nacional da NFS-e) com o anexo do Simples e o Fator R. */
+export type Servico = {
+  id: number; codigo: number; codigo_tributacao: string; codigo_formatado: string; descricao: string;
+  anexo: string | null; fator_r: boolean; observacao: string | null; origem: string | null; notas: number; empresas: number;
+};
+type Form = { id?: number; codigo?: number; codigo_tributacao: string; descricao: string; anexo: string; fator_r: boolean; observacao: string };
+const VAZIO: Form = { codigo_tributacao: "", descricao: "", anexo: "", fator_r: false, observacao: "" };
+const ANEXOS = ["I", "II", "III", "IV", "V"];
+const POR_PAGINA = 25;
+const mascaraCod = (v: string) => v.replace(/\D/g, "").slice(0, 6).replace(/^(\d{2})(\d)/, "$1.$2").replace(/^(\d{2})\.(\d{2})(\d)/, "$1.$2.$3");
+
+export default function Servicos() {
+  const avisar = useAviso();
+  const [lista, setLista] = useState<Servico[] | null>(null);
+  const [porServico, setPorServico] = useState(0);
+  const [busca, setBusca] = useState("");
+  const [fAnexo, setFAnexo] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const [form, setForm] = useState<Form | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [sincronizando, setSincronizando] = useState(false);
+  const [remover, setRemover] = useState<Servico | null>(null);
+
+  const carregar = () => api.get<{ servicos: Servico[]; empresas_por_servico: number }>("/api/servicos")
+    .then((r) => { setLista(r.servicos); setPorServico(r.empresas_por_servico); })
+    .catch((e) => avisar("erro", e.message));
+  useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setPagina(1), [busca, fAnexo]);
+
+  const filtrados = useMemo(() => {
+    const t = busca.trim().toLowerCase();
+    const dig = t.replace(/\D/g, "");
+    return (lista ?? [])
+      .filter((x) => !fAnexo || (fAnexo === "sem" ? !x.anexo : x.anexo === fAnexo))
+      .filter((x) => !t || `${x.codigo} ${x.descricao}`.toLowerCase().includes(t) || (dig.length >= 2 && x.codigo_tributacao.includes(dig)));
+  }, [lista, busca, fAnexo]);
+  const pagina_ = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const semAnexo = (lista ?? []).filter((s) => !s.anexo).length;
+  const proximoCodigo = (lista ?? []).reduce((m, s) => Math.max(m, s.codigo), 0) + 1;
+
+  const editar = (s: Servico) => setForm({ id: s.id, codigo: s.codigo, codigo_tributacao: mascaraCod(s.codigo_tributacao), descricao: s.descricao,
+    anexo: s.anexo ?? "", fator_r: s.fator_r, observacao: s.observacao ?? "" });
+
+  const salvar = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    setSalvando(true);
+    try {
+      const corpo = { codigo_tributacao: form.codigo_tributacao, descricao: form.descricao, anexo: form.anexo || null,
+        fator_r: form.fator_r, observacao: form.observacao || null };
+      const s = form.id ? await api.put<Servico>(`/api/servicos/${form.id}`, corpo) : await api.post<Servico>("/api/servicos", corpo);
+      avisar("ok", form.id ? "Serviço salvo" : `Serviço cadastrado com o código ${s.codigo}`);
+      setForm(null);
+      carregar();
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const sincronizar = async () => {
+    setSincronizando(true);
+    try {
+      const r = await api.post<{ novos: number }>("/api/servicos/importar-das-notas");
+      avisar("ok", r.novos ? `${r.novos} serviço(s) cadastrado(s) a partir das notas` : "Todos os serviços das notas já estão cadastrados");
+      carregar();
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    } finally {
+      setSincronizando(false);
+    }
+  };
+
+  const confirmarRemocao = async () => {
+    if (!remover) return;
+    try {
+      await api.del(`/api/servicos/${remover.id}`);
+      avisar("ok", "Serviço excluído");
+      setRemover(null);
+      carregar();
+    } catch (ex) {
+      avisar("erro", (ex as Error).message);
+    }
+  };
+
+  return (
+    <>
+      <Cabecalho sobretitulo="Tributário" titulo="Serviços"
+        subtitulo="Serviços prestados pelas empresas, pelo código de tributação nacional da NFS-e. Cadastrados automaticamente ao importar o XML das notas."
+        acoes={<>
+          <Botao variante="secundario" carregando={sincronizando} icone={<FileSearch className="h-4 w-4" />} onClick={sincronizar}>Buscar nas notas</Botao>
+          <Botao icone={<Plus className="h-4 w-4" />} onClick={() => setForm({ ...VAZIO })}>Novo serviço</Botao>
+        </>} />
+
+      <div className="mb-5 flex items-start gap-3 rounded-2xl border border-marca-200 bg-marca-50 px-4 py-3 text-sm text-marca-900">
+        <Info className="mt-0.5 h-4 w-4 shrink-0" />
+        <p>
+          O anexo do serviço só é usado nas empresas marcadas com <b>Tributar conforme anexo do serviço</b> (Empresas › Atividades), hoje <b>{porServico}</b> empresa(s).
+          As outras seguem o anexo padrão automático. Serviço com Fator R vai ao Anexo III ou V conforme o Fator R do mês.
+          {semAnexo > 0 && <> <b>{semAnexo}</b> serviço(s) ainda sem anexo: nessas notas a apuração usa o anexo padrão da empresa e avisa.</>}
+        </p>
+      </div>
+
+      <Cartao semPadding>
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
+          <div className="flex min-w-64 flex-1 items-center gap-2">
+            <Search className="h-4 w-4 text-slate-400" />
+            <input className="w-full bg-transparent py-1 text-sm outline-none placeholder:text-slate-400" placeholder="Buscar por código, código de tributação ou descrição"
+              value={busca} onChange={(e) => setBusca(e.target.value)} />
+          </div>
+          <label className="flex items-center gap-2 text-sm text-slate-600">
+            Anexo
+            <select className="input w-40!" value={fAnexo} onChange={(e) => setFAnexo(e.target.value)}>
+              <option value="">Todos</option>
+              <option value="sem">Sem anexo</option>
+              {ANEXOS.map((a) => <option key={a} value={a}>Anexo {a}</option>)}
+            </select>
+          </label>
+          <span className="whitespace-nowrap text-xs text-slate-400">{filtrados.length} serviço(s)</span>
+        </div>
+        {lista === null ? (
+          <div className="flex justify-center py-14"><Loader2 className="h-6 w-6 animate-spin text-marca-500" /></div>
+        ) : filtrados.length === 0 ? (
+          <Vazio icone={<BriefcaseBusiness className="h-6 w-6" />} titulo="Nenhum serviço encontrado" texto="Importe o XML das notas fiscais ou cadastre um serviço." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="tabela">
+              <thead><tr><th className="w-20">Código</th><th>Cód. tributação</th><th>Descrição</th><th>Anexo do Simples</th><th>Fator R</th><th className="text-right">Notas</th><th className="w-20" /></tr></thead>
+              <tbody>
+                {pagina_.map((s) => (
+                  <tr key={s.id}>
+                    <td className="font-mono text-xs text-slate-500">{s.codigo}</td>
+                    <td className="whitespace-nowrap font-mono text-xs">{s.codigo_formatado}</td>
+                    <td className="min-w-64">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{s.descricao}</span>
+                        {s.origem === "nota" && <Selo>Da nota</Selo>}
+                      </div>
+                      {s.observacao && <p className="text-xs text-slate-400">{s.observacao}</p>}
+                    </td>
+                    <td>{s.anexo ? <Selo cor="azul">Anexo {s.anexo}</Selo> : <Selo cor="amarelo">Sem anexo</Selo>}</td>
+                    <td>{s.fator_r ? <Selo cor="verde">Sim</Selo> : <span className="text-xs text-slate-400">Não</span>}</td>
+                    <td className="text-right tabular-nums">{s.notas}</td>
+                    <td className="whitespace-nowrap pr-4 text-right">
+                      <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-marca-600" title="Editar" onClick={() => editar(s)}><Pencil className="h-4 w-4" /></button>
+                      <button className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30" title={s.notas ? "Tem notas: não pode ser excluído" : "Excluir"}
+                        disabled={s.notas > 0} onClick={() => setRemover(s)}><Trash2 className="h-4 w-4" /></button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Paginacao pagina={pagina} total={filtrados.length} porPagina={POR_PAGINA} onPagina={setPagina} />
+      </Cartao>
+
+      <Modal aberto={!!form} titulo={form?.id ? `Editar serviço ${form.codigo}` : "Novo serviço"} onFechar={() => setForm(null)} largura="max-w-2xl">
+        {form && (
+          <form onSubmit={salvar} className="grid grid-cols-6 gap-4">
+            <div className="col-span-1"><Campo rotulo="Código" dica="Automático"><input className="input bg-slate-50" value={form.codigo ?? proximoCodigo} readOnly tabIndex={-1} /></Campo></div>
+            <div className="col-span-2">
+              <Campo rotulo="Cód. tributação nacional" dica="cTribNac da NFS-e (item da LC 116)">
+                <input className="input font-mono" value={form.codigo_tributacao} onChange={(e) => setForm({ ...form, codigo_tributacao: mascaraCod(e.target.value) })}
+                  required autoFocus placeholder="01.07.01" />
+              </Campo>
+            </div>
+            <div className="col-span-3"><Campo rotulo="Descrição do serviço"><input className="input" value={form.descricao} onChange={(e) => setForm({ ...form, descricao: e.target.value })} required minLength={3} /></Campo></div>
+            <div className="col-span-3">
+              <Campo rotulo="Anexo do Simples">
+                <select className="input" value={form.anexo} onChange={(e) => setForm({ ...form, anexo: e.target.value, fator_r: ["III", "V"].includes(e.target.value) ? form.fator_r : false })}>
+                  <option value="">Não classificado</option>
+                  {ANEXOS.map((a) => <option key={a} value={a}>Anexo {a}</option>)}
+                </select>
+              </Campo>
+            </div>
+            <div className="col-span-3">
+              <Campo rotulo="Fator R" dica="Só para serviços do Anexo III ou V">
+                <div className="flex gap-2">
+                  {[["Não", false], ["Sim", true]].map(([rot, v]) => {
+                    const pode = v === false || ["III", "V"].includes(form.anexo);
+                    const sel = form.fator_r === v;
+                    return (
+                      <label key={String(v)} className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm ${sel ? "border-marca-500 bg-marca-50 font-medium text-marca-800" : "border-slate-200 text-slate-600"} ${pode ? "" : "cursor-not-allowed opacity-40"}`}>
+                        <input type="radio" name="fator_r" className="accent-marca-600" checked={sel} disabled={!pode} onChange={() => setForm({ ...form, fator_r: v as boolean })} />
+                        {rot as string}
+                      </label>
+                    );
+                  })}
+                </div>
+              </Campo>
+            </div>
+            {form.fator_r && <p className="col-span-6 -mt-2 text-xs text-slate-500">Com Fator R, a apuração calcula a folha dos 12 meses sobre o RBT12: 28% ou mais vai ao Anexo III; abaixo disso, ao Anexo V.</p>}
+            <div className="col-span-6"><Campo rotulo="Observação"><input className="input" value={form.observacao} onChange={(e) => setForm({ ...form, observacao: e.target.value })} /></Campo></div>
+            <div className="col-span-6 flex justify-end gap-2">
+              <Botao type="button" variante="secundario" onClick={() => setForm(null)}>Cancelar</Botao>
+              <Botao type="submit" carregando={salvando}>Salvar</Botao>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal aberto={!!remover} titulo="Excluir serviço?" onFechar={() => setRemover(null)}>
+        <p className="text-sm text-slate-600">O serviço <b>{remover?.codigo_formatado} · {remover?.descricao}</b> será excluído do cadastro.</p>
+        <div className="mt-6 flex justify-end gap-2">
+          <Botao variante="secundario" onClick={() => setRemover(null)}>Cancelar</Botao>
+          <Botao variante="perigo" onClick={confirmarRemocao}>Excluir</Botao>
+        </div>
+      </Modal>
+    </>
+  );
+}

@@ -1,8 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, Bell, Wallet, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users,
-} from "lucide-react";
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
 import { FiltroEmpresasTopo } from "./FiltroEmpresas";
@@ -64,6 +63,7 @@ export default function Layout() {
     { para: "/apuracao", rotulo: "Apuração Simples", icone: Calculator, grupo: "Tributário", descricao: "PGDAS-D e geração do DAS" },
     { para: "/defis", rotulo: "Defis", icone: FileSpreadsheet, grupo: "Tributário", descricao: "Declaração anual do Simples (DEFIS) pelo Integra Contador" },
     { para: "/tomadores", rotulo: "Tomador", icone: Contact, grupo: "Tributário", descricao: "Cadastro de tomadores de serviços" },
+    { para: "/servicos", rotulo: "Serviço", icone: BriefcaseBusiness, grupo: "Tributário", descricao: "Cadastro de serviços com o anexo do Simples e o Fator R" },
     { para: "/esocial", rotulo: "Radar e-Social", icone: Radar, grupo: "Trabalhista", descricao: "Acompanhamento mensal: S-1200, S-1210, S-1299 (fechamento) e DCTFWeb" },
     { para: "/trabalhista/pro-labore", rotulo: "Cadastro Pró-labore", icone: HandCoins, grupo: "Trabalhista", descricao: "Dados do pró-labore dos sócios e envio do S-2300" },
     { para: "/trabalhista/calculo-folha", rotulo: "Cálculo Folha", icone: Wallet, grupo: "Trabalhista", descricao: "Folha mensal do pró-labore: cálculo, eventos, holerite e DCTFWeb" },

@@ -21,6 +21,7 @@ import Relatorio from "./pages/Relatorio";
 import FatorR from "./pages/FatorR";
 import Contadores from "./pages/Contadores";
 import Tomadores from "./pages/Tomadores";
+import Servicos from "./pages/Servicos";
 import RadarPgdas from "./pages/RadarPgdas";
 import Defis from "./pages/Defis";
 import EmBreve from "./pages/EmBreve";
@@ -73,6 +74,7 @@ export default function App() {
                 <Route path="relatorio" element={<Relatorio />} />
                 <Route path="fator-r" element={<FatorR />} />
                 <Route path="tomadores" element={<Tomadores />} />
+                <Route path="servicos" element={<Servicos />} />
                 <Route path="contabil/plano-de-contas" element={<EmBreve grupo="Contábil" titulo="Plano de Contas" />} />
                 <Route path="contabil/configuracao" element={<EmBreve grupo="Contábil" titulo="Configuração Contábil" />} />
                 <Route path="contabil/balancete" element={<EmBreve grupo="Contábil" titulo="Balancete" />} />

@@ -100,6 +100,9 @@ class Empresa(Base):
     fator_r: Mapped[bool] = mapped_column(Boolean, default=False)
     # True quando o usuário escolheu o anexo à mão; senão segue a classificação do CNAE principal
     anexo_manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    # v0.18.0: "padrao" = anexo padrão automático (CNAE principal / Fator R da empresa);
+    # "servico" = cada nota segue o anexo do serviço (Tributário > Serviço)
+    tributacao_anexo: Mapped[str] = mapped_column(String(10), default="padrao", server_default="padrao")
     dados_cnpj_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     certificado_id: Mapped[int | None] = mapped_column(ForeignKey("certificados.id", ondelete="SET NULL"))
     ultimo_nsu: Mapped[int] = mapped_column(Integer, default=0)
@@ -406,6 +409,22 @@ class Tomador(Base):
     pais: Mapped[str | None] = mapped_column(String(60))
     origem: Mapped[str | None] = mapped_column(String(10))  # manual | nota | padrao
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class Servico(Base):
+    """v0.18.0: serviço prestado (código de tributação nacional da NFS-e, cTribNac), com o anexo do
+    Simples e se é sujeito ao Fator R. Cadastrado à mão ou automaticamente ao importar as notas."""
+    __tablename__ = "servicos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[int] = mapped_column(Integer, unique=True, index=True)  # automático e sequencial
+    codigo_tributacao: Mapped[str] = mapped_column(String(10), unique=True, index=True)  # cTribNac, 6 dígitos
+    descricao: Mapped[str] = mapped_column(String(400))
+    anexo: Mapped[str | None] = mapped_column(String(3))  # I a V; None = ainda não classificado
+    fator_r: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    observacao: Mapped[str | None] = mapped_column(String(400))
+    origem: Mapped[str | None] = mapped_column(String(10))  # manual | nota
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 
 class ReceitaHistorica(Base):

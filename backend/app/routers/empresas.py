@@ -291,6 +291,8 @@ class DadosEmpresa(BaseModel):
     anexo_padrao: str = "III"
     fator_r: bool = False
     anexo_manual: bool = False
+    # v0.18.0: "padrao" (anexo padrão automático) ou "servico" (tributar conforme anexo do serviço)
+    tributacao_anexo: str = "padrao"
     ativa: bool = True
     logradouro: str | None = None
     numero: str | None = None
@@ -388,6 +390,13 @@ class DadosEmpresa(BaseModel):
             raise ValueError("Indicativo de desoneração deve ser 0, 1 ou 2")
         return v
 
+    @field_validator("tributacao_anexo")
+    @classmethod
+    def _trib(cls, v):
+        if v not in ("padrao", "servico"):
+            raise ValueError("Tributação Simples Nacional: escolha Anexo padrão automático ou Tributar conforme anexo do serviço")
+        return v
+
     @field_validator("anexo_padrao")
     @classmethod
     def _anexo(cls, v):
@@ -421,7 +430,7 @@ def _classif(db: Session, codigo: str):
 
 def publico(e: Empresa, db: Session | None = None):
     d = {c: getattr(e, c) for c in ("id", "codigo", "cnpj", "razao_social", "nome_fantasia", "municipio", "uf",
-                                    "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "certificado_id",
+                                    "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "tributacao_anexo", "certificado_id",
                                     "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
                                     "responsavel_legal", "contador_id", "telefone", "email", "natureza_juridica",
                                     "capital_social", "observacao", "esocial_class_trib", "esocial_ind_des_folha",
@@ -460,7 +469,7 @@ def _aplicar_dados(db: Session, e: Empresa, dados: DadosEmpresa):
     campos = dados.model_dump(exclude={"cnaes", "socios"})
     # Campos do e-Social só mudam quando vierem no pedido (a importação por Excel não os envia)
     for k in [k for k in campos if (k.startswith("esocial_") or k in ("cnae_preponderante", "aliq_rat", "fap"))
-              and k not in dados.model_fields_set]:
+              and k not in dados.model_fields_set] + (["tributacao_anexo"] if "tributacao_anexo" not in dados.model_fields_set else []):
         campos.pop(k)
     for k, v in campos.items():
         setattr(e, k, v)

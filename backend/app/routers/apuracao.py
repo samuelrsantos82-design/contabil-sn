@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Apuracao, ConfigIntegra, Empresa, NotaFiscal, ReceitaHistorica
 from ..security import decifra, usuario_atual
+from ..services.servicos import Resolvedor, formatar_codigo
 from ..services import simples
 from ..services.certificados import contexto_ssl
 from ..services.consumo_api import registrador
@@ -90,8 +91,11 @@ def exige_folha(e: Empresa, calculo: dict) -> bool:
     """Só atividades sujeitas ao Fator R exigem (e aceitam) a folha no PGDAS-D: empresa marcada com Fator R
     ou receita no Anexo V (que é sempre sujeito ao Fator R). v0.17.5: o Anexo III sozinho não conta; o PGDAS-D
     recusa a lista de folhas quando nenhuma atividade tem esse requisito."""
-    return bool(e.fator_r) or any(p.get("anexo") == "V" and float(p.get("receita") or 0) > 0
-                                  for p in calculo.get("parcelas", []))
+    tem_v = any(p.get("anexo") == "V" and float(p.get("receita") or 0) > 0 for p in calculo.get("parcelas", []))
+    if (e.tributacao_anexo or "padrao") == "servico":
+        # v0.18.0: tributação pelo anexo do serviço: vale o que o cálculo usou (serviço com Fator R ou Anexo V)
+        return bool(calculo.get("fator_r")) or tem_v
+    return bool(e.fator_r) or tem_v
 
 
 def dados_apuracao(db: Session, e: Empresa, comp: date):
@@ -107,18 +111,28 @@ def dados_apuracao(db: Session, e: Empresa, comp: date):
         meses_ativ = (comp.year - e.data_abertura.year) * 12 + comp.month - e.data_abertura.month
         meses_ativ = max(0, min(12, meses_ativ))
 
-    anexo_base = e.anexo_padrao
     avisos = []
-    if e.fator_r:
-        anexo_base = simples.anexo_por_fator_r(folha12, rbt12)
-        razao = (folha12 / rbt12 * 100) if rbt12 else D(0)
-        avisos.append(f"Fator R = {razao:.2f}% → Anexo {anexo_base}")
-
     do_mes = [n for n in notas if _soma_mes(n.competencia, comp.year, comp.month)]
-    parcelas = [simples.ParcelaReceita(anexo=n.anexo or anexo_base, receita=n.valor_servico, iss_retido=n.iss_retido)
-                for n in do_mes]
+    # v0.18.0: o anexo de cada nota segue a regra da empresa (padrão automático ou anexo do serviço)
+    rv = Resolvedor(db, e, folha12, rbt12)
+    resolvidos = [(n, rv.da_nota(n)) for n in do_mes]
+    usou_fator_r = any(a.fator_r and a.origem != "nota" for _, a in resolvidos)
+    if e.fator_r or usou_fator_r:
+        razao = (folha12 / rbt12 * 100) if rbt12 else D(0)
+        avisos.append(f"Fator R = {razao:.2f}% → Anexo {rv.anexo_fator_r}")
+    if rv.por_servico:
+        sem_cad = sorted({formatar_codigo(n.codigo_servico) or "sem código" for n, a in resolvidos if a.origem == "servico_sem_cadastro"})
+        sem_anexo = sorted({formatar_codigo(n.codigo_servico) for n, a in resolvidos if a.origem == "servico_sem_anexo"})
+        if sem_cad:
+            avisos.append(f"Serviço sem cadastro ({', '.join(sem_cad)}): usou o anexo padrão {rv.anexo_base}. Cadastre em Tributário > Serviço.")
+        if sem_anexo:
+            avisos.append(f"Serviço sem anexo ({', '.join(sem_anexo)}): usou o anexo padrão {rv.anexo_base}. Informe o anexo em Tributário > Serviço.")
+    parcelas = [simples.ParcelaReceita(anexo=a.anexo, receita=n.valor_servico, iss_retido=n.iss_retido)
+                for n, a in resolvidos]
     res = simples.calcular(parcelas, rbt12, meses_ativ)
     res.avisos = avisos + res.avisos
+    if rv.por_servico:
+        res.fator_r = usou_fator_r
     if any(p.anexo == "IV" for p in parcelas):
         res.avisos.append("Anexo IV: a CPP (INSS patronal) é recolhida fora do DAS, via GPS/DCTFWeb.")
     return res, len(do_mes), folha12
@@ -316,8 +330,9 @@ def relatorio_conferencia(eid: int, comp: str, db: Session = Depends(get_db)):
     mes = _mes(comp)
     p = previa(eid, comp, db)
     rbt12_bruto = sum((D(m["receita"]) for m in p["meses"]), D(0))
-    anexo_base = simples.anexo_por_fator_r(D(p["folha12"]), rbt12_bruto) if e.fator_r else e.anexo_padrao
-    conteudo = conferencia_apuracao(e, mes, p["calculo"], _notas_mes(db, eid, mes), p["auditoria"], p["rba"], anexo_base)
+    rv = Resolvedor(db, e, D(p["folha12"]), rbt12_bruto)
+    conteudo = conferencia_apuracao(e, mes, p["calculo"], _notas_mes(db, eid, mes), p["auditoria"], p["rba"],
+                                    lambda n: rv.da_nota(n).anexo)
     nome = f"conferencia_{e.cnpj}_{comp}.xlsx"
     return Response(conteudo, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{nome}"'})

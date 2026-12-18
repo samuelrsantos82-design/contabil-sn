@@ -140,9 +140,15 @@ export default function Notas() {
     if (arquivo.current) arquivo.current.value = "";
   };
 
-  const mudarAnexo = async (n: Nota, anexo: string) => {
-    await api.patch(`/api/notas/${n.id}`, { anexo: anexo || null });
-    carregar();
+  // v0.18.0: o anexo vem da regra da empresa; só dá para tirar o anexo escolhido à mão em versões anteriores
+  const tirarAnexoManual = async (n: Nota) => {
+    try {
+      await api.patch(`/api/notas/${n.id}`, { anexo: null });
+      avisar("ok", "A nota volta a seguir a Tributação Simples Nacional da empresa");
+      carregar();
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    }
   };
 
   const excluir = async (n: Nota) => {
@@ -253,7 +259,7 @@ export default function Notas() {
         ) : (
           <div className="-m-5 overflow-x-auto">
             <table className="tabela">
-              <thead><tr>{todas && <th>Empresa</th>}<th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th title="Anexo do Simples Nacional usado no cálculo do DAS desta nota. Padrão = o anexo do cadastro da empresa">Anexo do Simples</th>}<th>Baixar</th></tr></thead>
+              <thead><tr>{todas && <th>Empresa</th>}<th>Nº</th><th>Emissão</th><th>{tipo === "emitida" ? "Tomador" : "Prestador"}</th><th>Serviço</th><th className="text-right">Valor</th><th>ISS</th>{tipo === "emitida" && <th title="Anexo do Simples Nacional usado no DAS desta nota. Vem da Tributação Simples Nacional da empresa (Empresas › Atividades): anexo padrão automático ou conforme anexo do serviço">Anexo do Simples</th>}<th>Baixar</th></tr></thead>
               <tbody>
                 {dados.notas.map((n) => (
                   <tr key={n.id} className={n.cancelada ? "opacity-50" : ""}>
@@ -266,11 +272,7 @@ export default function Notas() {
                     <td>{n.iss_retido ? <Selo cor="amarelo">retido</Selo> : <span className="tabular-nums">{brl(n.valor_iss)}</span>}</td>
                     {tipo === "emitida" && (
                       <td>
-                        <select className="rounded border border-slate-200 px-1 py-0.5 text-xs" value={n.anexo ?? ""} onChange={(e) => mudarAnexo(n, e.target.value)}
-                          title="Anexo do Simples usado no DAS desta nota. Troque só se esta nota for de uma atividade de outro anexo">
-                          <option value="">Padrão da empresa</option>
-                          {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
-                        </select>
+                        <CelulaAnexo n={n} onTirar={() => tirarAnexoManual(n)} />
                       </td>
                     )}
                     <td className="whitespace-nowrap">
@@ -288,5 +290,22 @@ export default function Notas() {
         )}
       </Cartao>
     </>
+  );
+}
+
+/** v0.18.0: anexo do Simples da nota, pela Tributação Simples Nacional da empresa. */
+function CelulaAnexo({ n, onTirar }: { n: Nota; onTirar: () => void }) {
+  const o = n.anexo_origem;
+  const regra = n.anexo_regra === "servico" ? "Conforme serviço" : "Padrão automático";
+  const sub = o === "nota" ? "escolhido à mão na nota" : o === "servico" ? "do serviço" : o === "servico_sem_anexo" ? "serviço sem anexo: padrão" : o === "servico_sem_cadastro" ? "serviço sem cadastro: padrão" : "padrão da empresa";
+  const alerta = o === "servico_sem_anexo" || o === "servico_sem_cadastro";
+  return (
+    <div className="whitespace-nowrap" title={`${regra}: ${sub}. Para mudar, use Empresas › Atividades › Tributação Simples Nacional${n.anexo_regra === "servico" ? " ou Tributário › Serviço" : ""}.`}>
+      <Selo cor={o === "nota" ? "amarelo" : alerta ? "amarelo" : n.anexo_regra === "servico" ? "verde" : "azul"}>{n.anexo_exibe ?? "—"}</Selo>
+      <p className={`mt-0.5 text-[11px] ${alerta ? "text-amber-600" : "text-slate-400"}`}>
+        {sub}
+        {o === "nota" && <button onClick={onTirar} className="ml-1 font-medium text-marca-600 hover:underline">seguir a regra</button>}
+      </p>
+    </div>
   );
 }
