@@ -12,11 +12,14 @@ type S2300 = {
 type Linha = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; socio_id: number; socio: string; cpf: string | null;
   valor: string | null; inicio: string | null; categoria: string; dependentes: number; matricula: string | null; cbo: string | null; cargo: string | null;
-  ultima_competencia: string | null; s2300: S2300;
+  ultima_competencia: string | null; s2300: S2300; pagamento_pro_labore: Regra; pagamento_lucros: Regra;
 };
-type Resp = { linhas: Linha[]; categorias: Record<string, string> };
+type Regra = "ultimo_dia" | "quinto_dia_util";
+type Resp = { linhas: Linha[]; categorias: Record<string, string>; regras_pagamento: Record<Regra, string> };
 type ResultadoEnvio = { enviados: number; erros: number; resultados: { empresa_id: number; razao_social: string; ok: boolean; mensagem: string }[] };
-type Form = { valor: string; inicio: string; categoria: string; dependentes: number; matricula: string; cbo: string; cargo: string };
+type Form = { valor: string; inicio: string; categoria: string; dependentes: number; matricula: string; cbo: string; cargo: string;
+  pagamento_pro_labore: Regra; pagamento_lucros: Regra };
+const REGRA_CURTA: Record<Regra, string> = { ultimo_dia: "Último dia", quinto_dia_util: "5º dia útil" };
 
 const STATUS: Record<S2300["situacao"], [string, "slate" | "verde" | "amarelo" | "vermelho" | "azul"]> = {
   aceito: ["Aceito", "verde"], enviado: ["Enviado, aguardando retorno", "azul"], rejeitado: ["Rejeitado", "vermelho"],
@@ -122,8 +125,7 @@ export default function ProLabore() {
             <table className="tabela">
               <thead><tr>
                 <th className="w-8"><input type="checkbox" checked={todosMarcados} onChange={() => setSel(todosMarcados ? new Set() : new Set(linhas.map((l) => l.socio_id)))} /></th>
-                <th>Código</th><th>Empresa</th><th>Sócio</th><th className="text-right">Pró-labore</th><th>Início</th><th>Categoria</th>
-                <th className="text-center">Dep. IR</th><th>CBO / Cargo</th><th>Status S-2300</th><th className="w-10" />
+                <th>Código</th><th>Empresa</th><th>Sócio</th><th className="text-right">Pró-labore</th><th>Início</th><th>Categoria<div className="text-[10px] font-normal normal-case text-slate-400">Dep. IR</div></th><th>CBO / Cargo</th><th>Pagamento</th><th>Status S-2300</th><th className="w-10" />
               </tr></thead>
               <tbody>
                 {linhas.map((l) => {
@@ -136,9 +138,12 @@ export default function ProLabore() {
                       <td className="min-w-44"><div>{l.socio}</div><div className="text-xs tabular-nums text-slate-400">{fmtCpf(l.cpf) || "sem CPF"}</div></td>
                       <td className="text-right font-medium tabular-nums">{l.valor ? brl(l.valor) : <span className="text-xs font-normal text-amber-600">Informar</span>}</td>
                       <td className="whitespace-nowrap">{l.inicio ? fmtDia(l.inicio) : <span className="text-xs text-amber-600">Informar</span>}</td>
-                      <td className="whitespace-nowrap text-xs" title={dados.categorias[l.categoria]}>{l.categoria}</td>
-                      <td className="text-center tabular-nums">{l.dependentes}</td>
+                      <td className="whitespace-nowrap text-xs" title={dados.categorias[l.categoria]}>{l.categoria}<div className="text-slate-400">{l.dependentes} dep.</div></td>
                       <td className="min-w-36 text-xs"><div className="font-mono">{l.cbo || "—"}</div><div className="text-slate-400">{l.cargo || ""}</div></td>
+                      <td className="whitespace-nowrap text-xs" title={`Pró-labore: ${dados.regras_pagamento[l.pagamento_pro_labore]}\nLucros: ${dados.regras_pagamento[l.pagamento_lucros]}`}>
+                        <div>Pró-labore: <b className="font-medium">{REGRA_CURTA[l.pagamento_pro_labore]}</b></div>
+                        <div className="text-slate-500">Lucros: {REGRA_CURTA[l.pagamento_lucros]}</div>
+                      </td>
                       <td>
                         <button className="text-left" onClick={() => setVendo(l)} title="Ver detalhes do S-2300">
                           <Selo cor={st[1]}>{st[0]}</Selo>
@@ -159,7 +164,7 @@ export default function ProLabore() {
       <p className="mt-3 text-xs text-slate-400">O cálculo mensal, o envio da remuneração, do pagamento e do fechamento e os holerites ficam em Trabalhista › Cálculo Folha.
         O S-2300 é enviado uma vez por sócio, com a data de início do pró-labore. Os dados pessoais (endereço, nascimento, sexo) ficam no Quadro Societário da empresa.</p>
 
-      {editando && dados && <EditarCadastro linha={editando} categorias={dados.categorias} onFechar={() => setEditando(null)}
+      {editando && dados && <EditarCadastro linha={editando} categorias={dados.categorias} regras={dados.regras_pagamento} onFechar={() => setEditando(null)}
         onSalvo={() => { setEditando(null); avisar("ok", "Pró-labore salvo"); carregar(); }} />}
 
       <Modal aberto={!!vendo} titulo={vendo ? `S-2300 · ${vendo.socio}` : ""} onFechar={() => setVendo(null)} largura="max-w-xl">
@@ -196,10 +201,11 @@ export default function ProLabore() {
   );
 }
 
-function EditarCadastro({ linha, categorias, onFechar, onSalvo }: { linha: Linha; categorias: Record<string, string>; onFechar: () => void; onSalvo: () => void }) {
+function EditarCadastro({ linha, categorias, regras, onFechar, onSalvo }: { linha: Linha; categorias: Record<string, string>; regras: Record<Regra, string>; onFechar: () => void; onSalvo: () => void }) {
   const [f, setF] = useState<Form>({
     valor: linha.valor ? Number(linha.valor).toFixed(2).replace(".", ",") : "", inicio: linha.inicio ?? "", categoria: linha.categoria || "723",
     dependentes: linha.dependentes, matricula: linha.matricula ?? "", cbo: linha.cbo ?? "", cargo: linha.cargo ?? "",
+    pagamento_pro_labore: linha.pagamento_pro_labore ?? "ultimo_dia", pagamento_lucros: linha.pagamento_lucros ?? "ultimo_dia",
   });
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
@@ -217,6 +223,7 @@ function EditarCadastro({ linha, categorias, onFechar, onSalvo }: { linha: Linha
       await api.put(`/api/trabalhista/pro-labore/socio/${linha.socio_id}`, {
         valor: valor.toFixed(2), inicio: f.inicio, categoria: f.categoria, dependentes: f.dependentes,
         matricula: f.matricula || null, cbo: f.cbo || null, cargo: f.cargo || null,
+        pagamento_pro_labore: f.pagamento_pro_labore, pagamento_lucros: f.pagamento_lucros,
       });
       onSalvo();
     } catch (e) {
@@ -244,6 +251,18 @@ function EditarCadastro({ linha, categorias, onFechar, onSalvo }: { linha: Linha
         <div className="col-span-4"><Campo rotulo="Matrícula"><input className="input" maxLength={30} placeholder="Opcional" value={f.matricula} onChange={(e) => set({ matricula: e.target.value })} /></Campo></div>
         <div className="col-span-3"><Campo rotulo="CBO"><input className="input" inputMode="numeric" maxLength={6} placeholder="121010" value={f.cbo} onChange={(e) => set({ cbo: e.target.value.replace(/\D/g, "") })} /></Campo></div>
         <div className="col-span-5"><Campo rotulo="Cargo"><input className="input" maxLength={100} placeholder="Sócio administrador" value={f.cargo} onChange={(e) => set({ cargo: e.target.value })} /></Campo></div>
+        {([["pagamento_pro_labore", "Data Pagamento Pró-labore"], ["pagamento_lucros", "Data Pagamento Lucros"]] as const).map(([campo, rotulo]) => (
+          <fieldset key={campo} className="col-span-6 rounded-xl border border-slate-200 px-3 pb-2.5 pt-1.5">
+            <legend className="label px-1">{rotulo}</legend>
+            {(Object.keys(regras) as Regra[]).map((r) => (
+              <label key={r} className="flex cursor-pointer items-start gap-2 py-1 text-sm">
+                <input type="radio" className="mt-1" name={campo} checked={f[campo] === r} onChange={() => set({ [campo]: r } as Partial<Form>)} />
+                <span>{regras[r]}{r === "ultimo_dia" && <span className="text-xs text-slate-400"> (padrão)</span>}</span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
+        <p className="col-span-12 -mt-1 text-xs text-slate-400">5º dia útil: conta o sábado e não conta domingo nem feriado nacional. A data entra no S-1210 (pagamento) e no holerite.</p>
       </div>
       {erro && <div className="mt-3 flex gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{erro}</div>}
       <div className="mt-5 flex justify-end gap-2">

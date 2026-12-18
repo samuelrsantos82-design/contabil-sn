@@ -15,6 +15,7 @@ from ..db import get_db
 from ..models import (Certificado, Empresa, EmpresaSocio, EsocialEvento, EsocialLotacao, EsocialLote, EsocialRubrica,
                       ProLabore, na_competencia, utc)
 from ..security import decifra, somente_admin, usuario_atual
+from ..services.datas_pagamento import data_pagamento
 from ..services import esocial_config
 from ..services import esocial_envio as envio
 from ..services import esocial_eventos as ev
@@ -114,7 +115,8 @@ def gerar_pro_labore(dados: PedidoGerar, db: Session = Depends(get_db)):
             db.add(p)
         p.socio_id, p.nome = s.id, s.nome
         p.valor, p.inss, p.irrf, p.liquido = c.valor, c.inss, c.irrf, c.liquido
-        p.data_pagamento = dados.data_pagamento or _ultimo_dia(comp)
+        # v0.17.2: sem data informada, usa a regra do Cadastro Pró-labore (último dia ou 5º dia útil)
+        p.data_pagamento = dados.data_pagamento or data_pagamento(s.pagamento_pro_labore, comp)
         p.gerado_em = datetime.now(timezone.utc)
         db.flush()
         gerados.append({**_pl_json(p), "socio": s.nome, "avisos": c.avisos, "deducao": c.deducao,
