@@ -15,6 +15,7 @@ type Salva = {
   situacao: string; valor_das: string; resposta_serpro?: any; atualizado_em: string; numero_declaracao?: string | null;
   das_gerado_em?: string | null; fechada: boolean; fechada_em?: string | null; ciencia_quebra: boolean;
   exige_retificadora: boolean; pgdas_valor?: string | null; erro_etapa?: string | null; erro_msg?: string | null; erro_em?: string | null;
+  sem_das?: boolean; // v0.18.1: transmitida com valor 0,00
 };
 type Mes = { competencia: string; receita: string; folha: string | null; pro_labore: string | null; cpp: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
 type ItemAuditoria = { id: string; titulo: string; status: "ok" | "atencao" | "erro"; detalhe: string; acao: string | null };
@@ -83,6 +84,13 @@ export default function Apuracao() {
   const reabrirRecalcular = () => acao("salvar", async () => { await api.post(base + "/reabrir"); await api.post(base); }, "Apuração reaberta e recalculada: feche de novo para seguir");
   const ciencia = () => acao("ciencia", () => api.post(base + "/ciencia-quebra"), "Ciência da quebra de sequência registrada");
   const calcularSerpro = () => acao("serpro", () => api.post(base + "/serpro", { transmitir: false }), "Cálculo recebido do PGDAS-D");
+  // v0.18.1: etapa 3 obrigatória = Importar dados (pró-labore e CPP do mês) + Calcular no PGDAS-D
+  const conferirImportar = () => acao("serpro", async () => {
+    await api.post(base + "/importar-folha");
+    await api.post(base + "/serpro", { transmitir: false });
+  }, "Folha do mês importada e cálculo recebido do PGDAS-D");
+  // v0.18.1: a transmissão deu erro, mas a declaração aparece entregue no e-CAC
+  const confirmarEntrega = () => acao("confirmar", () => api.post(base + "/confirmar-transmissao"), "Entrega confirmada na Receita: declaração marcada como transmitida");
   const baixarPdf = (b64: string) => {
     const a = document.createElement("a");
     a.href = `data:application/pdf;base64,${b64}`;
@@ -90,7 +98,7 @@ export default function Apuracao() {
     a.click();
   };
   type RespTransmitirDas = {
-    transmitiu: boolean; das_erro: string | null; das_pendente: boolean;
+    transmitiu: boolean; das_erro: string | null; das_pendente: boolean; sem_das?: boolean;
     das: { pdf_base64: string; reaproveitado: boolean; numero_das: string | null } | null;
   };
   /** Transmitir/Gerar DAS: transmite (se ainda não foi) e já traz o DAS. Uma chamada por vez. */
@@ -104,7 +112,9 @@ export default function Apuracao() {
       const r = await api.post<RespTransmitirDas>(base + "/transmitir-das",
         { confirmo: true, retificadora, confirmar_pendente: confirmarPendente });
       const decl = r.transmitiu ? (retificadora ? "Retificadora transmitida" : "Declaração transmitida") : "";
-      if (r.das) {
+      if (r.sem_das) {
+        avisar("ok", `${decl || "Declaração transmitida"}. Sem DAS a pagar (valor 0,00).`);
+      } else if (r.das) {
         baixarPdf(r.das.pdf_base64);
         const das = r.das.reaproveitado ? "DAS já gerado baixado de novo (não foi emitido outro na Receita)" : "DAS gerado";
         avisar("ok", decl ? `${decl} e ${das.charAt(0).toLowerCase()}${das.slice(1)}` : das);
@@ -141,6 +151,8 @@ export default function Apuracao() {
   const transmitida = s?.situacao === "transmitida";
   const fechada = !!s?.fechada;
   const quebraPendente = previa?.auditoria.some((a) => a.id === "quebra" && a.status === "erro");
+  const conferida = s?.situacao === "calculada_serpro" || transmitida;
+  const semDas = !!s?.sem_das;
   // v0.15.0: o último erro fica registrado na etapa em que aconteceu
   const erroDa = (etapa: string): ErroEtapa => (s?.erro_etapa === etapa && s.erro_msg ? { msg: s.erro_msg, em: s.erro_em } : null);
   const anexos = [...new Set((c?.parcelas ?? []).map((p) => p.anexo))];
@@ -181,25 +193,28 @@ export default function Apuracao() {
           carregando: ocupado === "fechar", onClick: fechar, erro: erroDa("fechar"),
         },
         {
-          titulo: "Conferir no PGDAS-D", icone: <ShieldCheck />, feito: s?.situacao === "calculada_serpro" || transmitida, opcional: true,
-          texto: "Cálculo oficial no SERPRO, sem transmitir",
-          botao: "Calcular no PGDAS-D",
+          titulo: "Conferir PGDAS / Importar Folha", icone: <ShieldCheck />, feito: conferida,
+          texto: conferida ? "Folha do mês importada e cálculo do PGDAS-D recebido" : "Importa pró-labore e CPP do mês (tabela do RBT12) e calcula no PGDAS-D, sem transmitir",
+          botao: conferida && !transmitida ? "Conferir de novo" : "Conferir e importar",
           liberado: fechada && !transmitida, motivo: transmitida ? "" : "Antes: Fechar apuração",
-          carregando: ocupado === "serpro", onClick: calcularSerpro, erro: erroDa("serpro"),
+          carregando: ocupado === "serpro", onClick: conferirImportar, erro: erroDa("serpro"),
         },
         {
           titulo: "Transmitir declaração", icone: <Send />, feito: transmitida, alerta: !transmitida && fechada && !!quebraPendente,
           texto: transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: resolva a quebra de sequência" : s?.exige_retificadora ? "O PGDAS-D já tem declaração: transmite a retificadora" : "Entrega oficial e já baixa o DAS",
           botao: s?.exige_retificadora && !transmitida ? "Transmitir retificadora" : transmitida ? "Transmitida" : "Transmitir",
-          liberado: fechada && !transmitida && !quebraPendente, motivo: transmitida ? "" : !fechada ? "Antes: Fechar apuração" : "Resolva a quebra de sequência",
+          liberado: fechada && !transmitida && !quebraPendente && (conferida || !!s?.exige_retificadora),
+          motivo: transmitida ? "" : !fechada ? "Antes: Fechar apuração" : quebraPendente ? "Resolva a quebra de sequência" : "Antes: Conferir PGDAS / Importar Folha",
           carregando: ocupado === "transmitir" && !transmitida, onClick: () => setConfirmar(s?.exige_retificadora ? "retificadora" : "original"), erro: erroDa("transmitir"),
+          extra: !transmitida && erroDa("transmitir") ? { rotulo: "Confirmar entrega na Receita", onClick: confirmarEntrega, carregando: ocupado === "confirmar",
+            dica: "Use se a declaração aparece como entregue no e-CAC apesar do erro" } : undefined,
         },
         {
-          titulo: "Gerar DAS", icone: <FileDown />, feito: !!s?.das_gerado_em,
-          texto: s?.das_gerado_em ? "Guia gerada: baixa de novo sem emitir outra" : "Gera e baixa a guia em PDF",
-          botao: s?.das_gerado_em ? "Baixar DAS" : "Gerar DAS",
-          liberado: transmitida, motivo: "Antes: Transmitir declaração",
-          carregando: ocupado === "transmitir" && transmitida, onClick: () => transmitirDas(), erro: erroDa("das"),
+          titulo: "Gerar DAS", icone: <FileDown />, feito: !!s?.das_gerado_em, atencao: semDas,
+          texto: semDas ? "Sem DAS a pagar" : s?.das_gerado_em ? "Guia gerada: baixa de novo sem emitir outra" : "Gera e baixa a guia em PDF",
+          botao: semDas ? "Sem DAS" : s?.das_gerado_em ? "Baixar DAS" : "Gerar DAS",
+          liberado: transmitida && !semDas, motivo: semDas ? "Declaração com valor 0,00" : "Antes: Transmitir declaração",
+          carregando: ocupado === "transmitir" && transmitida, onClick: () => transmitirDas(), erro: semDas ? null : erroDa("das"),
         },
       ]} />
 
@@ -209,7 +224,7 @@ export default function Apuracao() {
           <span>
             {transmitida ? <>Declaração <b>transmitida</b>{s.numero_declaracao ? ` (nº ${s.numero_declaracao})` : ""}. </> : <>Apuração <b>fechada</b>. </>}
             Valores e notas congelados{s.fechada_em ? ` em ${new Date(s.fechada_em.endsWith("Z") || s.fechada_em.includes("+") ? s.fechada_em : s.fechada_em + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}.
-            {s.das_gerado_em ? " DAS já gerado." : transmitida ? " Falta gerar o DAS." : " Notas novas só entram ao reabrir."}
+            {s.das_gerado_em ? " DAS já gerado." : transmitida && s.sem_das ? " Sem DAS a pagar." : transmitida ? " Falta gerar o DAS." : " Notas novas só entram ao reabrir."}
           </span>
           {!transmitida && <button onClick={reabrir} className="ml-auto font-medium underline-offset-2 hover:underline">Abrir a apuração</button>}
         </div>
@@ -414,6 +429,8 @@ type ErroEtapa = { msg: string; em?: string | null } | null;
 type Etapa = {
   titulo: string; icone: React.ReactElement; feito: boolean; texto: string; botao: string; liberado: boolean; motivo: string;
   carregando: boolean; onClick: () => void; erro?: ErroEtapa; opcional?: boolean; alerta?: boolean;
+  atencao?: boolean; // bolinha amarela (ex.: sem DAS a pagar)
+  extra?: { rotulo: string; onClick: () => void; carregando: boolean; dica?: string };
 };
 
 /** v0.17.7: esteira de produção da apuração. Card cinza = bloqueado até a etapa obrigatória anterior. */
@@ -423,10 +440,11 @@ function Esteira({ etapas }: { etapas: Etapa[] }) {
   return (
     <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
       {etapas.map((e, i) => {
-        const estado = e.erro ? "erro" : e.feito ? "feito" : e.liberado ? (i === daVez ? "vez" : "livre") : "bloqueado";
+        const estado = e.erro ? "erro" : e.atencao ? "atencao" : e.feito ? "feito" : e.liberado ? (i === daVez ? "vez" : "livre") : "bloqueado";
         const cor = {
           erro: "border-rose-300 bg-rose-50",
           feito: "border-emerald-200 bg-emerald-50/60",
+          atencao: "border-amber-300 bg-amber-50/70",
           vez: "border-marca-400 bg-white shadow-md ring-2 ring-marca-100",
           livre: "border-slate-200 bg-white",
           bloqueado: "border-slate-200 bg-slate-100 opacity-70",
@@ -435,13 +453,13 @@ function Esteira({ etapas }: { etapas: Etapa[] }) {
           <div key={e.titulo} className={`relative flex flex-col rounded-2xl border p-4 transition ${cor}`}>
             {i < etapas.length - 1 && <span className="absolute -right-3 top-1/2 z-10 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white text-slate-300 shadow-sm lg:flex">›</span>}
             <div className="mb-2 flex items-center gap-2">
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${estado === "feito" ? "bg-emerald-500 text-white" : estado === "erro" ? "bg-rose-500 text-white" : estado === "bloqueado" ? "bg-slate-300 text-white" : "bg-marca-600 text-white"}`}>
-                {estado === "feito" ? <CheckCircle2 className="h-4 w-4" /> : estado === "erro" ? <CircleX className="h-4 w-4" /> : estado === "bloqueado" ? <Lock className="h-3.5 w-3.5" /> : i + 1}
+              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${estado === "feito" ? "bg-emerald-500 text-white" : estado === "atencao" ? "bg-amber-400 text-white" : estado === "erro" ? "bg-rose-500 text-white" : estado === "bloqueado" ? "bg-slate-300 text-white" : "bg-marca-600 text-white"}`}>
+                {estado === "feito" ? <CheckCircle2 className="h-4 w-4" /> : estado === "atencao" ? <AlertTriangle className="h-3.5 w-3.5" /> : estado === "erro" ? <CircleX className="h-4 w-4" /> : estado === "bloqueado" ? <Lock className="h-3.5 w-3.5" /> : i + 1}
               </span>
               <p className={`text-sm font-semibold leading-tight ${estado === "bloqueado" ? "text-slate-500" : "text-slate-800"}`}>{e.titulo}</p>
               {e.opcional && <span className="ml-auto rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">opcional</span>}
             </div>
-            <p className={`mb-3 flex-1 text-xs leading-relaxed ${e.alerta ? "text-rose-600" : "text-slate-500"}`}>{e.texto}</p>
+            <p className={`mb-3 flex-1 text-xs leading-relaxed ${e.alerta ? "text-rose-600" : e.atencao ? "font-semibold text-amber-700" : "text-slate-500"}`}>{e.texto}</p>
             {e.erro && (
               <div className="mb-3 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-rose-800">
                 <p className="font-semibold">Erro{e.erro.em ? ` em ${dataLocal(e.erro.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</p>
@@ -452,6 +470,11 @@ function Esteira({ etapas }: { etapas: Etapa[] }) {
               title={!e.liberado ? e.motivo : undefined}>
               {e.botao}
             </Botao>
+            {e.extra && (
+              <Botao variante="secundario" className="mt-2 w-full justify-center text-xs" carregando={e.extra.carregando} onClick={e.extra.onClick} title={e.extra.dica}>
+                {e.extra.rotulo}
+              </Botao>
+            )}
             {!e.liberado && e.motivo && <p className="mt-1.5 text-center text-[11px] text-slate-400">{e.motivo}</p>}
           </div>
         );
@@ -463,7 +486,7 @@ function Esteira({ etapas }: { etapas: Etapa[] }) {
 type LinhaTodas = {
   empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; receita_mes: string | null;
   rbt12: string | null; valor_das: string | null; quantidade_notas: number; erro: string | null;
-  situacao: string | null; das_gerado: boolean; fechada: boolean; valor_salvo: string | null;
+  situacao: string | null; das_gerado: boolean; sem_das?: boolean; fechada: boolean; valor_salvo: string | null;
 };
 type Resultado = { ok: number; erro: number; resultados: { empresa_id: number; razao_social: string; ok: boolean; mensagem: string }[] };
 
@@ -548,7 +571,7 @@ function ApuracaoTodas({ comp, abrir }: { comp: string; abrir: (id: number) => v
                         <td className="text-right font-medium tabular-nums">{l.erro ? <span className="text-xs text-rose-600" title={l.erro}>erro no cálculo</span> : brl(das)}</td>
                         <td className="text-right tabular-nums text-slate-500">{Number(l.receita_mes) ? pct((Number(das) / Number(l.receita_mes)) * 100) : "—"}</td>
                         <td className="whitespace-nowrap">
-                          {l.das_gerado ? <Selo cor="verde">DAS gerado</Selo> : l.situacao ? <Selo cor={SITUACAO[l.situacao]?.[1]}>{SITUACAO[l.situacao]?.[0]}</Selo> : <Selo>Não apurada</Selo>}
+                          {l.das_gerado ? <Selo cor="verde">DAS gerado</Selo> : l.sem_das ? <Selo cor="amarelo">Sem DAS a pagar</Selo> : l.situacao ? <Selo cor={SITUACAO[l.situacao]?.[1]}>{SITUACAO[l.situacao]?.[0]}</Selo> : <Selo>Não apurada</Selo>}
                           {l.fechada && l.situacao !== "transmitida" && <span className="ml-1 inline-flex align-middle text-marca-500" title="Fechada"><Lock className="h-3.5 w-3.5" /></span>}
                         </td>
                         <td className="text-right"><button onClick={() => abrir(l.empresa_id)} className="rounded-lg px-2 py-1 text-xs font-medium text-marca-600 hover:bg-marca-50">Abrir →</button></td>
