@@ -721,3 +721,95 @@ def declaracao_faturamento(eid: int, comp: str, db: Session = Depends(get_db)):
                 meses, local, date.today(), c and {"nome": c.nome, "crc": c.crc, "cpf": c.cpf})
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="declaracao_faturamento_{e.cnpj}_{comp}.pdf"'})
+
+
+# ---------- v0.20.3: Resetar (Outras ações) ----------
+def _origem_transmissao(db: Session, e: Empresa, a: Apuracao) -> dict:
+    """Como a apuração ficou marcada como transmitida: pela resposta da transmissão, pela confirmação
+    na consulta depois de um erro (v0.18.1) ou em modo de teste. Usa a resposta guardada e o registro
+    de chamadas ao SERPRO (Consumo API)."""
+    from ..models import ConsumoApi
+    try:
+        resp = json.loads(a.resposta_serpro or "{}")
+    except ValueError:
+        resp = {}
+    chamadas = db.scalars(select(ConsumoApi).where(ConsumoApi.cnpj_contribuinte == e.cnpj,
+                                                   ConsumoApi.servico == "TRANSDECLARACAO11")
+                          .order_by(ConsumoApi.data_hora.desc()).limit(5)).all()
+    if a.situacao != "transmitida":
+        origem = None
+    elif any(c.demonstracao for c in chamadas[:1]):
+        origem = "modo_teste"
+    elif isinstance(resp, dict) and resp.get("confirmada_na_receita"):
+        origem = "confirmada"
+    else:
+        origem = "transmissao"
+    return {"origem": origem, "transmitida_em": a.transmitida_em, "numero_declaracao": a.numero_declaracao,
+            "chamadas": [{"em": c.data_hora, "ok": c.ok, "status_http": c.status_http, "mensagem": c.mensagem,
+                          "demonstracao": c.demonstracao} for c in chamadas]}
+
+
+def _receita_tem_declaracao(db: Session, e: Empresa, mes: date) -> dict:
+    """Consulta o PGDAS-D (CONSDECLARACAO13): a competência tem declaração entregue na Receita?"""
+    from ..services import radar_pgdas as rp
+    try:
+        cfg = db.scalar(select(ConfigIntegra))
+        cli = cliente_integra(db)
+        periodos = rp.periodos_do_ano(cli.consultar_declaracoes(e.cnpj, mes.year))
+    except (ErroIntegra, HTTPException) as ex:
+        return {"consultada": False, "erro": str(getattr(ex, "detail", ex))[:300]}
+    info = periodos.get(mes) or {}
+    return {"consultada": True, "modo_teste": bool(cfg and cfg.modo_teste),
+            "tem_declaracao": bool(info.get("transmitida_em") or info.get("numero_declaracao")),
+            "numero_declaracao": info.get("numero_declaracao"), "transmitida_em": info.get("transmitida_em"),
+            "numero_das": info.get("numero_das")}
+
+
+@router.get("/{comp}/resetar")
+def diagnostico_resetar(eid: int, comp: str, db: Session = Depends(get_db)):
+    """O que o Resetar vai desfazer e o que a Receita mostra agora para a competência."""
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    if not a:
+        raise HTTPException(400, "Não há apuração salva nesta competência")
+    return {"situacao": a.situacao, "fechada": bool(a.fechada), **_origem_transmissao(db, e, a),
+            "receita": _receita_tem_declaracao(db, e, mes)}
+
+
+class PedidoResetar(BaseModel):
+    confirmo: bool = False
+
+
+@router.post("/{comp}/resetar")
+def resetar(eid: int, comp: str, pedido: PedidoResetar, db: Session = Depends(get_db)):
+    """Volta a apuração para o primeiro passo (Calcular e salvar): desfaz fechamento, conferência,
+    transmissão e erros guardados no sistema. Não mexe em nada na Receita. Se a Receita mostra
+    declaração da competência, a próxima transmissão sai como retificadora."""
+    from ..models import DocumentoPgdas, RadarPgdas
+    if not pedido.confirmo:
+        raise HTTPException(400, "Confirme o reset")
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    a = _salva(db, eid, mes)
+    if not a:
+        raise HTTPException(400, "Não há apuração salva nesta competência")
+    receita = _receita_tem_declaracao(db, e, mes)
+    tem_na_receita = receita.get("tem_declaracao") and not receita.get("modo_teste")
+    a.situacao, a.resposta_serpro, a.numero_declaracao = "rascunho", None, None
+    a.fechada, a.fechada_em, a.ciencia_quebra = False, None, False
+    a.pgdas_valor = a.pgdas_origem = a.pgdas_em = None
+    a.transmitida_em = a.das_gerado_em = None
+    a.erro_etapa = a.erro_msg = a.erro_em = None
+    a.exige_retificadora = bool(tem_na_receita)
+    if not tem_na_receita and receita.get("consultada"):
+        # A Receita não tem declaração: o que o sistema guardou da "transmissão" não vale
+        r = db.scalar(select(RadarPgdas).where(RadarPgdas.empresa_id == eid, RadarPgdas.competencia == mes))
+        if r:
+            r.transmitida_em = r.numero_declaracao = r.original_em = r.malha = None
+            r.numero_das, r.das_pago, r.das_pendente_em = None, None, None
+        for doc in db.scalars(select(DocumentoPgdas).where(DocumentoPgdas.empresa_id == eid,
+                                                           DocumentoPgdas.competencia == mes)):
+            db.delete(doc)
+    db.commit()
+    return {"apuracao": _publica(a), "receita": receita, "retificadora": bool(tem_na_receita)}

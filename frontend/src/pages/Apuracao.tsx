@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, BadgeCheck, Calculator, CheckCircle2, CircleAlert, CircleCheck, CircleX, FileDown,
-  FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet,
+  FileJson, FilePen, FileSpreadsheet, FileText, Layers, Loader2, Lock, Printer, RefreshCw, RotateCcw, Save, Search, Send, ShieldCheck, Wallet,
 } from "lucide-react";
 import { api, ApiError, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from "../api";
 import { useApp, useCompetencia } from "../contexto";
@@ -34,6 +34,18 @@ const SITUACAO: Record<string, [string, "slate" | "azul" | "verde"]> = {
 const TRIBUTOS = ["IRPJ", "CSLL", "COFINS", "PIS", "CPP", "ICMS", "IPI", "ISS"];
 
 
+/** v0.20.3: diagnóstico do Resetar */
+type DiagReset = {
+  situacao: string; fechada: boolean; origem: "modo_teste" | "confirmada" | "transmissao" | null;
+  transmitida_em: string | null; numero_declaracao: string | null;
+  receita: { consultada: boolean; erro?: string; modo_teste?: boolean; tem_declaracao?: boolean; numero_declaracao?: string | null };
+};
+const ORIGEM_RESET: Record<string, string> = {
+  transmissao: "A transmissão foi respondida com sucesso pelo PGDAS-D.",
+  confirmada: "A transmissão deu erro e a entrega foi confirmada depois pela consulta à Receita.",
+  modo_teste: "A transmissão foi feita com o Integra Contador em modo de teste (demonstração), que não entrega a declaração.",
+};
+
 export default function Apuracao() {
   const { empresa, todas, setEmpresaId, todasEmpresas } = useApp();
   const avisar = useAviso();
@@ -52,6 +64,8 @@ export default function Apuracao() {
   const [pendente, setPendente] = useState<{ msg: string; retificadora: boolean } | null>(null);
   const emCurso = useRef(false); // trava contra duplo clique enquanto o SERPRO responde
   const [aba, setAba] = useState("geral");
+  // v0.20.3: Resetar (Outras ações): diagnóstico antes de voltar para Calcular e salvar
+  const [reset, setReset] = useState<DiagReset | "carregando" | null>(null);
 
   const carregar = useCallback(async () => {
     if (!empresa || !comp) return;
@@ -92,6 +106,20 @@ export default function Apuracao() {
   }, "Folha do mês importada e cálculo recebido do PGDAS-D");
   // v0.18.1: a transmissão deu erro, mas a declaração aparece entregue no e-CAC
   const confirmarEntrega = () => acao("confirmar", () => api.post(base + "/confirmar-transmissao"), "Entrega confirmada na Receita: declaração marcada como transmitida");
+  const abrirResetar = async () => {
+    setReset("carregando");
+    try {
+      setReset(await api.get<DiagReset>(base + "/resetar"));
+    } catch (e) {
+      setReset(null);
+      avisar("erro", (e as Error).message);
+    }
+  };
+  const resetar = () => acao("resetar", async () => {
+    const r = await api.post<{ retificadora: boolean }>(base + "/resetar", { confirmo: true });
+    setReset(null);
+    if (r.retificadora) avisar("ok", "A Receita tem declaração desta competência: a próxima transmissão sai como retificadora");
+  }, "Apuração resetada: recomece por Calcular e salvar");
   const baixarPdf = (b64: string) => {
     const a = document.createElement("a");
     a.href = `data:application/pdf;base64,${b64}`;
@@ -168,6 +196,7 @@ export default function Apuracao() {
     { rotulo: "Relatório de conferência", icone: <FileSpreadsheet />, onClick: conferencia, dica: "Excel com a tributação nota a nota" },
     { rotulo: "Imprimir relatório", icone: <Printer />, onClick: () => window.print(), dica: "Painel e auditoria em PDF" },
     { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
+    ...(s ? [{ rotulo: "Resetar", icone: <RotateCcw />, onClick: abrirResetar, separador: true, perigo: true, dica: "Recomeça a apuração desde Calcular e salvar" }] : []),
     ...(s?.resposta_serpro ? [{ rotulo: "Declaração (resposta do PGDAS-D)", icone: <FileJson />, onClick: declaracao, dica: s.numero_declaracao ? `Nº ${s.numero_declaracao}` : "Dados devolvidos pelo SERPRO" }] : []),
   ];
 
@@ -363,6 +392,42 @@ export default function Apuracao() {
         <div className="mt-6 flex justify-end gap-2">
           <Botao variante="secundario" onClick={() => setConfirmar("")}>Cancelar</Botao>
           <Botao icone={<Send className="h-4 w-4" />} carregando={ocupado === "transmitir"} onClick={() => transmitirDas(confirmar === "retificadora")}>{confirmar === "retificadora" ? "Sim, transmitir retificadora e gerar DAS" : "Sim, transmitir e gerar DAS"}</Botao>
+        </div>
+      </Modal>
+
+      <Modal aberto={!!reset} titulo={`Resetar a apuração de ${fmtComp(comp)}?`} onFechar={() => setReset(null)}>
+        {reset === "carregando" ? (
+          <div className="flex items-center gap-2 py-6 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Conferindo a competência na Receita...</div>
+        ) : reset && (
+          <div className="space-y-3 text-sm text-slate-600">
+            <p>
+              A apuração volta para o primeiro passo, <b>Calcular e salvar</b>. O sistema desfaz o fechamento, a conferência,
+              a transmissão e os erros guardados aqui. <b>Nada é alterado na Receita.</b>
+            </p>
+            {reset.situacao === "transmitida" && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="font-medium text-slate-700">Como ficou marcada como transmitida</p>
+                <p>{ORIGEM_RESET[reset.origem ?? "transmissao"]}{reset.numero_declaracao ? ` Nº ${reset.numero_declaracao}.` : ""}
+                  {reset.transmitida_em ? ` Em ${dataLocal(reset.transmitida_em).toLocaleString("pt-BR")}.` : ""}</p>
+              </div>
+            )}
+            {!reset.receita.consultada ? (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">Não consegui consultar a Receita agora ({reset.receita.erro}). Os documentos guardados do Radar PGDAS ficam como estão.</p>
+            ) : reset.receita.tem_declaracao && !reset.receita.modo_teste ? (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+                A Receita <b>tem declaração</b> desta competência{reset.receita.numero_declaracao ? ` (nº ${reset.receita.numero_declaracao})` : ""}.
+                Depois do reset, a próxima transmissão sai como <b>retificadora</b>.
+              </p>
+            ) : (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800">
+                A Receita <b>não tem declaração</b> desta competência. O recibo, a declaração e o DAS guardados aqui também saem.
+              </p>
+            )}
+          </div>
+        )}
+        <div className="mt-6 flex justify-end gap-2">
+          <Botao variante="secundario" onClick={() => setReset(null)}>Cancelar</Botao>
+          <Botao variante="perigo" icone={<RotateCcw className="h-4 w-4" />} carregando={ocupado === "resetar"} disabled={reset === "carregando"} onClick={resetar}>Resetar</Botao>
         </div>
       </Modal>
 
