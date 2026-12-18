@@ -19,7 +19,7 @@ const ORIGEM: Record<string, [string, "verde" | "azul" | "slate" | "amarelo"]> =
 
 /** Radar e-Social › aba Folha (Fator R): folha de salários por competência (antiga tela e-Social). */
 export default function FolhaEsocial() {
-  const { empresa, todas } = useApp();
+  const { empresa, todas, naSelecao } = useApp();
   const avisar = useAviso();
   const [comp] = useCompetencia();
   const [dados, setDados] = useState<Resp | null>(null);
@@ -42,9 +42,9 @@ export default function FolhaEsocial() {
     const termo = busca.trim().toLowerCase();
     const dig = termo.replace(/\D/g, "");
     return (dados?.empresas ?? [])
-      .filter((l) => todas || !empresa || l.empresa_id === empresa.id)
+      .filter((l) => naSelecao(l.empresa_id))
       .filter((l) => !termo || `${l.codigo ?? ""} ${l.razao_social}`.toLowerCase().includes(termo) || (dig.length >= 3 && l.cnpj.includes(dig)));
-  }, [dados, busca, todas, empresa]);
+  }, [dados, busca, todas, empresa, naSelecao]);
 
   const salvar = async (l: Linha) => {
     const v = valores[l.empresa_id];

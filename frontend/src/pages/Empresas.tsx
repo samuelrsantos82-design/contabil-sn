@@ -13,7 +13,7 @@ export function SeloCnae({ c }: { c: { situacao: string | null; anexo: string | 
 }
 
 export default function Empresas() {
-  const { empresas, recarregarEmpresas, setEmpresaId, empresa: selecionada, todas } = useApp();
+  const { empresas, recarregarEmpresas, setEmpresaId, empresa: selecionada, todas, naSelecao } = useApp();
   const [ordem, setOrdem] = useState<Ordem<"codigo" | "empresa">>({ campo: "codigo", crescente: true });
   const [pagina, setPagina] = useState(1);
   const avisar = useAviso();
@@ -63,12 +63,12 @@ export default function Empresas() {
   const digitos = termo.replace(/\D/g, "");
   const filtradas = useMemo(() => {
     const lista = empresas
-      .filter((e) => todas || !selecionada || e.id === selecionada.id)  // filtro de empresa do topo
+      .filter((e) => naSelecao(e.id))  // filtro de empresa do topo
       .filter((e) => !termo || `${e.codigo ?? ""} ${e.razao_social} ${e.nome_fantasia ?? ""}`.toLowerCase().includes(termo) || (digitos.length >= 3 && e.cnpj.includes(digitos)));
     lista.sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
     if (!ordem.crescente) lista.reverse();
     return lista;
-  }, [empresas, todas, selecionada, termo, digitos, ordem]);
+  }, [empresas, todas, selecionada, termo, digitos, ordem, naSelecao]);
   const POR_PAGINA = 25;
   const paginas = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
   useEffect(() => { setPagina(1); }, [termo, ordem, todas, selecionada?.id]);
@@ -134,7 +134,7 @@ export default function Empresas() {
       </Cartao>
 
       {cadastro && <CadastroEmpresa empresa={cadastro.empresa} onFechar={() => setCadastro(null)}
-        onSalvo={async (r) => { await recarregarEmpresas(); setEmpresaId(r.id); setCadastro(null); }} />}
+        onSalvo={async () => { await recarregarEmpresas(); setCadastro(null); }} />}
 
       <Modal aberto={!!resultado} titulo="Resultado da importação" onFechar={() => setResultado(null)} largura="max-w-2xl">
         {resultado && (

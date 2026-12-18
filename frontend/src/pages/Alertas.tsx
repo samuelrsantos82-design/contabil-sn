@@ -22,7 +22,7 @@ export const CATEGORIAS: Record<string, { rotulo: string; icone: typeof Tags }> 
 };
 
 export default function Alertas() {
-  const { empresa, todas, setEmpresaId } = useApp();
+  const { empresa, todas, setEmpresaId, naSelecao } = useApp();
   const navegar = useNavigate();
   const [comp] = useCompetencia();
   const [dados, setDados] = useState<ResumoAlertas | null>(null);
@@ -40,9 +40,9 @@ export default function Alertas() {
   const base = useMemo(() => {
     const t = busca.trim().toLowerCase();
     return (dados?.alertas ?? [])
-      .filter((a) => !soEmpresa || todas || !empresa || a.empresa_id === empresa.id)
+      .filter((a) => !soEmpresa || naSelecao(a.empresa_id))
       .filter((a) => !t || `${a.codigo ?? ""} ${a.razao_social} ${a.titulo} ${a.detalhe}`.toLowerCase().includes(t) || (t.replace(/\D/g, "").length >= 3 && a.cnpj.includes(t.replace(/\D/g, ""))));
-  }, [dados, busca, soEmpresa, empresa, todas]);
+  }, [dados, busca, soEmpresa, empresa, todas, naSelecao]);
   const lista = base.filter((a) => (!gravidade || a.gravidade === gravidade) && (!categoria || a.categoria === categoria));
   const porCategoria = useMemo(() => {
     const n: Record<string, number> = {};

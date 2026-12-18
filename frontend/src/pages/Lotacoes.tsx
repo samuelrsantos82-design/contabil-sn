@@ -11,7 +11,7 @@ type Lotacao = {
 
 /** Trabalhista › Lotação Tributária (S-1020): FPAS e terceiros de cada empresa. */
 export default function Lotacoes() {
-  const { empresas, empresa, todas } = useApp();
+  const { empresas, empresasSel, empresa, todas, naSelecao } = useApp();
   const avisar = useAviso();
   const [lista, setLista] = useState<Lotacao[] | null>(null);
   const [form, setForm] = useState<Lotacao | null>(null);
@@ -22,8 +22,8 @@ export default function Lotacoes() {
   const carregar = () => api.get<Lotacao[]>("/api/trabalhista/lotacoes").then(setLista);
   useEffect(() => { carregar(); }, []);
 
-  const visiveis = useMemo(() => (lista ?? []).filter((l) => todas || !empresa || l.empresa_id === empresa.id), [lista, todas, empresa]);
-  const alvo = useMemo(() => (todas || !empresa ? empresas.filter((e) => e.ativa) : [empresa]), [todas, empresa, empresas]);
+  const visiveis = useMemo(() => (lista ?? []).filter((l) => naSelecao(l.empresa_id)), [lista, todas, empresa, naSelecao]);
+  const alvo = useMemo(() => (todas || !empresa ? empresasSel.filter((e) => e.ativa) : [empresa]), [todas, empresa, empresasSel]);
   const semLotacao = alvo.filter((e) => !(lista ?? []).some((l) => l.empresa_id === e.id));
 
   const nova = () => {

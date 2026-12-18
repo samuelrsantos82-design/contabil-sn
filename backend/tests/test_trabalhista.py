@@ -170,6 +170,11 @@ def test_gerar_eventos_validos_no_xsd(client):
     xml = client.get(f"/api/trabalhista/eventos/xml/{s1200['ultimo']['id']}").text
     assert "<vrRubr>6000.00</vrRubr>" in xml and "<vrRubr>660.00</vrRubr>" in xml and "<vrRubr>380.02</vrRubr>" in xml
     assert "<codLotacao>001</codLotacao>" in xml and "<perApur>2026-11</perApur>" in xml
+    # v0.17.1: S-2300 com o estabelecimento (localTrabGeral), obrigatório para 723 com início desde 22/01/2024
+    s2300 = next(x for x in r["eventos"] if x["tipo"] == "S-2300")
+    xml = client.get(f"/api/trabalhista/eventos/xml/{s2300['ultimo']['id']}").text
+    assert "<localTrabGeral><tpInsc>1</tpInsc><nrInsc>11222333000181</nrInsc></localTrabGeral>" in xml
+    assert "<nmCargo>" in xml
     z = client.get(f"/api/trabalhista/eventos/{e['id']}/zip", params={"competencia": "2026-11"})
     assert z.status_code == 200 and len(zipfile.ZipFile(io.BytesIO(z.content)).namelist()) == 10
     # só alguns eventos

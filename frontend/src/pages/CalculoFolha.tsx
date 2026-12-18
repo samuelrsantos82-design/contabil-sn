@@ -51,7 +51,7 @@ async function erroDe(r: Response) {
 
 /** Trabalhista › Cálculo Folha: cálculo mensal do pró-labore, envio dos eventos periódicos e documentos do mês. */
 export default function CalculoFolha() {
-  const { empresa, todas } = useApp();
+  const { empresa, todas, naSelecao } = useApp();
   const avisar = useAviso();
   const [comp] = useCompetencia();
   const [dados, setDados] = useState<Resp | null>(null);
@@ -73,10 +73,10 @@ export default function CalculoFolha() {
     const t = busca.trim().toLowerCase();
     const dig = t.replace(/\D/g, "");
     return (dados?.linhas ?? [])
-      .filter((l) => todas || !empresa || l.empresa_id === empresa.id)
+      .filter((l) => naSelecao(l.empresa_id))
       .filter((l) => !t || `${l.codigo ?? ""} ${l.razao_social} ${l.socio}`.toLowerCase().includes(t) || (dig.length >= 3 && (l.cnpj.includes(dig) || (l.cpf ?? "").includes(dig))))
       .sort(compararCodigo);
-  }, [dados, busca, todas, empresa]);
+  }, [dados, busca, todas, empresa, naSelecao]);
 
   const alternar = (id: number) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const todosMarcados = linhas.length > 0 && linhas.every((l) => sel.has(l.socio_id));

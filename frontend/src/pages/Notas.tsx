@@ -16,7 +16,7 @@ type Resp = { notas: Nota[]; totais: { quantidade: number; canceladas: number; v
 type Resumo = { nova: number; repetida: number; cancelada: number; ignorado: number; documentos?: number };
 
 export default function Notas() {
-  const { empresa, empresas, todas, recarregarEmpresas, todasEmpresas } = useApp();
+  const { empresa, empresasSel: empresas, todas, recarregarEmpresas, todasEmpresas, filtroEmpresas, naSelecao } = useApp();
   const eid = todas ? 0 : empresa?.id;
   const [progresso, setProgresso] = useState("");
   const [falhas, setFalhas] = useState<{ nome: string; erro: string }[] | null>(null);
@@ -36,8 +36,15 @@ export default function Notas() {
     const cs = await api.get<string[]>(`/api/empresas/${eid}/competencias`);
     setComps(cs);
     const qs = new URLSearchParams({ competencia: comp, ...(tipo && { tipo }) });
-    setDados(await api.get<Resp>(`/api/empresas/${eid}/notas?${qs}`));
-  }, [eid, comp, tipo]);
+    const r = await api.get<Resp>(`/api/empresas/${eid}/notas?${qs}`);
+    if (eid === 0 && filtroEmpresas) {
+      // filtro do menu lateral com algumas empresas: a lista e os totais ficam só com elas
+      const notas = r.notas.filter((n) => n.empresa_id !== undefined && naSelecao(n.empresa_id));
+      const validas = notas.filter((n) => !n.cancelada);
+      const soma = (k: "valor_servico" | "valor_iss") => validas.reduce((t, n) => t + Number(n[k] || 0), 0).toFixed(2);
+      setDados({ notas, totais: { quantidade: notas.length, canceladas: notas.length - validas.length, valor_servico: soma("valor_servico"), valor_iss: soma("valor_iss") } });
+    } else setDados(r);
+  }, [eid, comp, tipo, filtroEmpresas, naSelecao]);
 
   useEffect(() => { carregar(); }, [carregar]);
 

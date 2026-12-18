@@ -424,6 +424,7 @@ type Resultado = { ok: number; erro: number; resultados: { empresa_id: number; r
 
 function ApuracaoTodas({ comp, abrir }: { comp: string; abrir: (id: number) => void }) {
   const avisar = useAviso();
+  const { naSelecao } = useApp();
   const [linhas, setLinhas] = useState<LinhaTodas[] | null>(null);
   const [marcadas, setMarcadas] = useState<Set<number>>(new Set());
   const [operacao, setOperacao] = useState("salvar");
@@ -433,8 +434,9 @@ function ApuracaoTodas({ comp, abrir }: { comp: string; abrir: (id: number) => v
 
   const carregar = useCallback(() => {
     if (!comp) return;
-    api.get<LinhaTodas[]>(`/api/esteira/apuracoes?competencia=${comp}`).then(setLinhas).catch((e) => avisar("erro", (e as Error).message));
-  }, [comp, avisar]);
+    api.get<LinhaTodas[]>(`/api/esteira/apuracoes?competencia=${comp}`).then((ls) => setLinhas(ls.filter((l) => naSelecao(l.empresa_id))))
+      .catch((e) => avisar("erro", (e as Error).message));
+  }, [comp, avisar, naSelecao]);
   useEffect(() => { setLinhas(null); setMarcadas(new Set()); carregar(); }, [carregar]);
 
   const visiveis = (linhas ?? []).filter((l) => filtro === "todas" || (filtro === "nao" && !l.situacao)

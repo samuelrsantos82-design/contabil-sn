@@ -48,7 +48,7 @@ function SeloSituacao({ r }: { r: Resumo }) {
 }
 
 export default function Defis() {
-  const { empresa, todas } = useApp();
+  const { empresa, todas, naSelecao } = useApp();
   const avisar = useAviso();
   const [ano, setAno] = useState(anoPadrao);
   const [linhas, setLinhas] = useState<Linha[] | null>(null);
@@ -63,12 +63,12 @@ export default function Defis() {
   const filtradas = useMemo(() => {
     const cod = fCodigo.trim().toLowerCase(), raz = fRazao.trim().toLowerCase(), cnpj = fCnpj.replace(/\D/g, "");
     return (linhas ?? [])
-      .filter((l) => todas || !empresa || l.empresa_id === empresa.id)
+      .filter((l) => naSelecao(l.empresa_id))
       .filter((l) => !cod || (l.codigo ?? "").toLowerCase().includes(cod))
       .filter((l) => !raz || l.razao_social.toLowerCase().includes(raz))
       .filter((l) => !cnpj || l.cnpj.includes(cnpj))
       .sort(compararCodigo);
-  }, [linhas, fCodigo, fRazao, fCnpj, todas, empresa]);
+  }, [linhas, fCodigo, fRazao, fCnpj, todas, empresa, naSelecao]);
 
   if (editando) return <Editor eid={editando} ano={ano} onVoltar={() => { setEditando(null); carregar(); }} />;
 

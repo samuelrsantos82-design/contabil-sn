@@ -16,10 +16,19 @@ type Ctx = {
   setCompFiltro: (c: string | null) => void;
   recarregarEmpresas: () => Promise<void>;
   empresaId: number | null;
+  /** Escolhe uma empresa (id) ou todas (0/null) no filtro global. */
   setEmpresaId: (id: number | null) => void;
+  /** Empresa única do filtro (quando o filtro tem exatamente uma). */
   empresa: Empresa | undefined;
-  /** "Todas as empresas" selecionado no filtro (empresaId = 0) */
+  /** Filtro com mais de uma empresa (todas ou algumas): as telas mostram a lista. */
   todas: boolean;
+  /** Filtro de empresas do menu lateral, salvo para todas as telas: null = todas; lista = algumas. */
+  filtroEmpresas: number[] | null;
+  setFiltroEmpresas: (ids: number[] | null) => void;
+  /** A empresa está no filtro? */
+  naSelecao: (id: number) => boolean;
+  /** Empresas da tela (competência) que estão no filtro. */
+  empresasSel: Empresa[];
   /** Competência principal (menu lateral), salva até o usuário escolher outra. */
   competencia: string;
   setCompetencia: (c: string) => void;
@@ -40,10 +49,23 @@ export function ProvedorApp({ usuario, setUsuario, children }: { usuario: Usuari
   const empresas = useMemo(
     () => (compFiltro ? todasEmpresas.filter((e) => clienteNaCompetencia(e, compFiltro)) : todasEmpresas),
     [todasEmpresas, compFiltro]);
-  const [empresaId, setEmpresaIdState] = useState<number | null>(() => {
-    const v = localStorage.getItem("empresaId");
-    return v === null || v === "" ? null : Number(v);
+  const [filtroEmpresas, setFiltroState] = useState<number[] | null>(() => {
+    try {
+      const v = localStorage.getItem("filtroEmpresas");
+      if (v !== null) { const a = JSON.parse(v); return Array.isArray(a) && a.length ? a.map(Number) : null; }
+    } catch { /* ignora */ }
+    const antigo = localStorage.getItem("empresaId"); // até a v0.17.0 o filtro era de uma empresa só
+    return antigo && Number(antigo) > 0 ? [Number(antigo)] : null;
   });
+  const setFiltroEmpresas = useCallback((ids: number[] | null) => {
+    const v = ids && ids.length ? [...new Set(ids)] : null;
+    localStorage.setItem("filtroEmpresas", JSON.stringify(v ?? []));
+    setFiltroState(v);
+  }, []);
+  const setEmpresaId = useCallback((id: number | null) => setFiltroEmpresas(id ? [id] : null), [setFiltroEmpresas]);
+  const naSelecao = useCallback((id: number) => !filtroEmpresas || filtroEmpresas.includes(id), [filtroEmpresas]);
+  const empresasSel = useMemo(() => empresas.filter((e) => naSelecao(e.id)), [empresas, naSelecao]);
+  const empresaId = filtroEmpresas?.length === 1 ? filtroEmpresas[0] : todasEmpresas.length ? 0 : null;
 
   const [competencia, setCompetenciaState] = useState(() => {
     const v = localStorage.getItem("competencia");
@@ -60,21 +82,22 @@ export function ProvedorApp({ usuario, setUsuario, children }: { usuario: Usuari
   const recarregarEmpresas = useCallback(async () => {
     const lista = await api.get<Empresa[]>("/api/empresas");
     setEmpresas(lista);
-    setEmpresaIdState((atual) => (atual === 0 && lista.length ? 0 : atual && lista.some((e) => e.id === atual) ? atual : lista[0]?.id ?? null));
+    // tira do filtro as empresas que não existem mais
+    setFiltroState((atual) => {
+      if (!atual) return atual;
+      const v = atual.filter((id) => lista.some((e) => e.id === id));
+      return v.length ? v : null;
+    });
   }, []);
 
   useEffect(() => {
     if (usuario) recarregarEmpresas().catch(() => {});
   }, [usuario, recarregarEmpresas]);
 
-  const setEmpresaId = (id: number | null) => {
-    setEmpresaIdState(id);
-    if (id !== null) localStorage.setItem("empresaId", String(id));
-  };
-
   return (
     <C.Provider value={{ usuario, setUsuario, empresas, todasEmpresas, compFiltro, setCompFiltro, recarregarEmpresas, empresaId, setEmpresaId,
-      empresa: empresas.find((e) => e.id === empresaId), todas: empresaId === 0 && empresas.length > 0,
+      empresa: empresaId ? empresas.find((e) => e.id === empresaId) : undefined, todas: empresaId === 0 && empresas.length > 0,
+      filtroEmpresas, setFiltroEmpresas, naSelecao, empresasSel,
       empresaForaDaComp: empresaId && !empresas.some((e) => e.id === empresaId) ? todasEmpresas.find((e) => e.id === empresaId) : undefined,
       competencia, setCompetencia, compTela, setCompTela }}>
       {children}
