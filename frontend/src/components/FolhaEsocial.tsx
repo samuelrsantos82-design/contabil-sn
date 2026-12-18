@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CloudDownload, Download, Search, Upload, Users } from "lucide-react";
 import { api, baixar, brl, fmtCnpj, fmtComp } from "../api";
-import { useApp, useCompetencia } from "../contexto";
+import { useCompetencia } from "../contexto";
 import { Botao, Cartao, Modal, Selo, useAviso, Vazio } from "./ui";
 
 type Linha = {
@@ -18,8 +18,7 @@ const ORIGEM: Record<string, [string, "verde" | "azul" | "slate" | "amarelo"]> =
 };
 
 /** Radar e-Social › aba Folha (Fator R): folha de salários por competência (antiga tela e-Social). */
-export default function FolhaEsocial() {
-  const { empresa, todas, naSelecao } = useApp();
+export default function FolhaEsocial({ filtro, seletor }: { filtro: number[] | null; seletor?: React.ReactNode }) {
   const avisar = useAviso();
   const [comp] = useCompetencia();
   const [dados, setDados] = useState<Resp | null>(null);
@@ -42,9 +41,9 @@ export default function FolhaEsocial() {
     const termo = busca.trim().toLowerCase();
     const dig = termo.replace(/\D/g, "");
     return (dados?.empresas ?? [])
-      .filter((l) => naSelecao(l.empresa_id))
+      .filter((l) => !filtro || filtro.includes(l.empresa_id))
       .filter((l) => !termo || `${l.codigo ?? ""} ${l.razao_social}`.toLowerCase().includes(termo) || (dig.length >= 3 && l.cnpj.includes(dig)));
-  }, [dados, busca, todas, empresa, naSelecao]);
+  }, [dados, busca, filtro]);
 
   const salvar = async (l: Linha) => {
     const v = valores[l.empresa_id];
@@ -107,11 +106,11 @@ export default function FolhaEsocial() {
       )}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
+        {seletor}
         <div className="relative w-72">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Buscar código, empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
         </div>
-        {!todas && empresa && <span className="text-xs text-slate-500">Mostrando só a empresa selecionada no topo. Escolha "Todas as empresas" para ver a lista completa.</span>}
         {dados && (
           <div className="ml-auto flex gap-6 text-sm">
             <span><span className="text-slate-500">Competência:</span> <b className="capitalize">{fmtComp(comp)}</b></span>

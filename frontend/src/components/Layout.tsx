@@ -5,8 +5,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
-import { FiltroEmpresasMenu } from "./FiltroEmpresas";
-import { CompetenciaMenu, CompetenciaTopo, TELAS_COMPETENCIA_TOPO, telaComCompetencia } from "./Competencia";
+import { FiltroEmpresasTopo } from "./FiltroEmpresas";
+import { CompetenciaTopo, telaComCompetencia } from "./Competencia";
 import { useApp, useCompetencia } from "../contexto";
 
 type Atualizacao = { disponivel: boolean; versao_nova?: string; download?: string };
@@ -36,7 +36,10 @@ export default function Layout() {
   useEffect(() => {
     setCompTela((t) => (t && t.tela === local.pathname ? t : null));
   }, [local.pathname, setCompTela]);
-  const competenciaNoTopo = TELAS_COMPETENCIA_TOPO.some((t) => local.pathname.startsWith(t));
+  // v0.17.7: competência e empresas ficam só no alto da tela, em todas as telas. O Radar PGDAS (por ano)
+  // não usa a competência; os dois radares têm o filtro de empresas na própria tela.
+  const competenciaNoTopo = !local.pathname.startsWith("/radar-pgdas");
+  const empresasNoTopo = !local.pathname.startsWith("/radar-pgdas") && !local.pathname.startsWith("/esocial");
   // Nas telas com competência só aparecem as empresas que já eram clientes nela (Competência início)
   const [compDaTela] = useCompetencia();
   const comCompetencia = telaComCompetencia(local.pathname);
@@ -119,8 +122,6 @@ export default function Layout() {
             <kbd className="ml-auto rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[10px] text-marca-200">Ctrl K</kbd>
           </button>
         )}
-        <FiltroEmpresasMenu recolhido={recolhido} onExpandir={alternarMenu} />
-        <CompetenciaMenu recolhido={recolhido} onExpandir={alternarMenu} />
 
         <nav className={`relative flex-1 overflow-y-auto pb-4 ${recolhido ? "px-2" : "px-3"}`}>
           {grupos.map((g) => {
@@ -200,7 +201,7 @@ export default function Layout() {
               {totalAlertas > 0 && <span className={`absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ring-2 ring-white ${altas ? "bg-rose-500" : "bg-amber-500"}`}>{totalAlertas > 99 ? "99+" : totalAlertas}</span>}
             </NavLink>
             {competenciaNoTopo && <CompetenciaTopo />}
-            <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} algumas={filtroEmpresas && filtroEmpresas.length > 1 ? empresasSel.length : 0} onEscolher={setEmpresaId} nenhumaCadastrada={todasEmpresas.length === 0} />
+            {empresasNoTopo && <FiltroEmpresasTopo />}
           </div>
         </header>
         <main className="mx-auto max-w-[1400px] px-8 py-8 print:max-w-none print:p-0">
@@ -222,72 +223,6 @@ export default function Layout() {
 
       {paleta && <BuscaRapida itens={itens} empresas={empresas} onFechar={() => setPaleta(false)} onEmpresa={setEmpresaId} />}
     </div>
-  );
-}
-
-/** Seletor de empresa com busca por código, nome ou CNPJ. */
-function SeletorEmpresa({ empresas, empresa, todas, algumas, onEscolher, nenhumaCadastrada }: { empresas: Empresa[]; empresa?: Empresa; todas: boolean; algumas: number; onEscolher: (id: number) => void; nenhumaCadastrada: boolean }) {
-  const [aberto, setAberto] = useState(false);
-  const [termo, setTermo] = useState("");
-  const caixa = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!aberto) return;
-    const fora = (e: MouseEvent) => { if (!caixa.current?.contains(e.target as Node)) setAberto(false); };
-    document.addEventListener("mousedown", fora);
-    return () => document.removeEventListener("mousedown", fora);
-  }, [aberto]);
-  const lista = useMemo(() => filtrarEmpresas(empresas, termo), [empresas, termo]);
-  const escolher = (id: number) => { onEscolher(id); setAberto(false); setTermo(""); };
-
-  return (
-    <div ref={caixa} className="relative">
-      <button onClick={() => setAberto((a) => !a)}
-        className="flex max-w-md items-center gap-2.5 rounded-xl border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-left text-sm shadow-xs transition hover:border-marca-300">
-        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold ${todas ? "bg-slate-800 text-white" : "bg-gradient-to-br from-marca-500 to-marca-700 text-white"}`}>
-          {todas ? <Building2 className="h-3.5 w-3.5" /> : iniciais(empresa?.razao_social)}
-        </span>
-        <span className="min-w-0">
-          <span className="block max-w-72 truncate font-medium leading-tight text-slate-800">
-            {algumas ? `${algumas} empresas selecionadas` : todas ? `Todas as empresas` : empresa ? `${empresa.codigo ? empresa.codigo + " · " : ""}${empresa.razao_social}` : nenhumaCadastrada ? "Nenhuma empresa cadastrada" : empresas.length ? "Escolha uma empresa" : "Nenhuma empresa nesta competência"}
-          </span>
-          <span className="block text-[11px] leading-tight text-slate-400">{algumas ? "filtro do menu lateral" : todas ? `${empresas.length} empresa(s) ativas` : fmtCnpj(empresa?.cnpj)}</span>
-        </span>
-        <ChevronDown className="ml-1 h-4 w-4 shrink-0 text-slate-400" />
-      </button>
-      {aberto && (
-        <div className="surgir absolute right-0 top-full z-50 mt-2 w-[420px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10">
-          <div className="flex items-center gap-2 border-b border-slate-100 px-3">
-            <Search className="h-4 w-4 text-slate-400" />
-            <input autoFocus className="w-full py-3 text-sm outline-none placeholder:text-slate-400" placeholder="Código, razão social ou CNPJ"
-              value={termo} onChange={(e) => setTermo(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && lista[0]) escolher(lista[0].id); if (e.key === "Escape") setAberto(false); }} />
-          </div>
-          <div className="max-h-80 overflow-y-auto p-1.5">
-            {!termo && empresas.length > 0 && (
-              <OpcaoEmpresa ativa={todas && !algumas} onClick={() => escolher(0)} sigla={<Building2 className="h-3.5 w-3.5" />} titulo="Todas as empresas" sub={`${empresas.length} empresa(s)`} />
-            )}
-            {lista.map((e) => (
-              <OpcaoEmpresa key={e.id} ativa={!todas && empresa?.id === e.id} onClick={() => escolher(e.id)} sigla={iniciais(e.razao_social)}
-                titulo={`${e.codigo ? e.codigo + " · " : ""}${e.razao_social}`} sub={fmtCnpj(e.cnpj)} />
-            ))}
-            {lista.length === 0 && <p className="px-3 py-6 text-center text-sm text-slate-400">Nenhuma empresa encontrada</p>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function OpcaoEmpresa({ ativa, onClick, sigla, titulo, sub }: { ativa: boolean; onClick: () => void; sigla: React.ReactNode; titulo: string; sub: string }) {
-  return (
-    <button onClick={onClick} className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm transition ${ativa ? "bg-marca-50" : "hover:bg-slate-50"}`}>
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-600">{sigla}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-slate-800">{titulo}</span>
-        <span className="block text-xs text-slate-400">{sub}</span>
-      </span>
-      {ativa && <Check className="h-4 w-4 text-marca-600" />}
-    </button>
   );
 }
 

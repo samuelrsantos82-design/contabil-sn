@@ -1,5 +1,4 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router-dom";
 import { api, compAtual, Empresa, Usuario } from "./api";
 
 type Ctx = {
@@ -106,18 +105,11 @@ export function ProvedorApp({ usuario, setUsuario, children }: { usuario: Usuari
 }
 
 /**
- * Competência da tela atual: segue a competência principal (menu lateral). A tela
- * pode trocar, mas a troca vale só para ela e não muda a principal.
- * Devolve [competência, trocar, se está diferente da principal, voltar para a principal].
+ * Competência da tela: v0.17.7 há uma competência só, escolhida no alto da tela e salva; ela vale
+ * para todas as telas até ser trocada. Devolve [competência, trocar, false, () => {}] (assinatura antiga).
  */
 export function useCompetencia(): [string, (c: string) => void, boolean, () => void] {
-  const { competencia, compTela, setCompTela } = useApp();
-  const { pathname } = useLocation();
-  const comp = compTela && compTela.tela === pathname ? compTela.comp : competencia;
-  const trocar = useCallback((c: string) => {
-    if (!/^\d{4}-\d{2}$/.test(c)) return;
-    setCompTela(c === competencia ? null : { tela: pathname, comp: c });
-  }, [competencia, pathname, setCompTela]);
-  const voltar = useCallback(() => setCompTela(null), [setCompTela]);
-  return [comp, trocar, comp !== competencia, voltar];
+  const { competencia, setCompetencia } = useApp();
+  const nada = useCallback(() => {}, []);
+  return [competencia, setCompetencia, false, nada];
 }
