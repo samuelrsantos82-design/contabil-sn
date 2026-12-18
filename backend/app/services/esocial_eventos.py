@@ -162,10 +162,10 @@ def s1000(e: Empresa, amb: int, seq: int = 1) -> Evento:
     x.sub(x.sub(inc, "idePeriodo"), "iniValid", ini)
     cad = x.sub(inc, "infoCadastro")
     x.sub(cad, "classTrib", e.esocial_class_trib)
-    if e.esocial_ind_coop:
-        x.sub(cad, "indCoop", e.esocial_ind_coop)
-    if e.esocial_ind_constr:
-        x.sub(cad, "indConstr", e.esocial_ind_constr)
+    # v0.15.2: indCoop e indConstr são "exclusivo e obrigatório para PJ" (leiaute S-1.3); vão sempre,
+    # com 0 (não é cooperativa / não é construtora) quando não marcados. O e-Social rejeitava sem eles.
+    x.sub(cad, "indCoop", e.esocial_ind_coop or 0)
+    x.sub(cad, "indConstr", e.esocial_ind_constr or 0)
     x.sub(cad, "indDesFolha", e.esocial_ind_des_folha or 0)
     if e.esocial_ind_porte:
         x.sub(cad, "indPorte", "S")

@@ -260,3 +260,16 @@ def test_falha_na_consulta_aparece_no_quadro(client, monkeypatch):
     assert client.post("/api/trabalhista/fases/consultar", json={}).json()["processado"] == 1
     f = _fases(client, e["id"])["1"]
     assert f["lote"]["erro_consulta"] is None and f["status"] == "pronto"
+
+
+def test_s1000_sempre_tem_indcoop_e_indconstr():
+    """v0.15.2: o e-Social rejeitou o S-1000 sem indCoop ("Campo de preenchimento obrigatório:
+    Indicativo de cooperativa"). Para PJ, indCoop e indConstr são obrigatórios."""
+    from types import SimpleNamespace
+    from datetime import date
+    from app.services import esocial_eventos as ev
+    e = SimpleNamespace(cnpj="11222333000181", esocial_ini_valid=date(2021, 5, 1), esocial_class_trib="01",
+                        esocial_ind_coop=0, esocial_ind_constr=0, esocial_ind_des_folha=0, esocial_ind_porte=True,
+                        esocial_ind_opt_reg_eletron=0)
+    xml = ev.s1000(e, 1).xml
+    assert b"<indCoop>0</indCoop>" in xml and b"<indConstr>0</indConstr>" in xml
