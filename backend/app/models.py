@@ -286,6 +286,8 @@ class EsocialLote(Base):
     eventos: Mapped[int] = mapped_column(Integer, default=0)
     enviado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
     consultado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v0.15.1: a última consulta do retorno falhou (o lote continua aguardando)
+    erro_consulta: Mapped[str | None] = mapped_column(Text)
 
 
 class Configuracao(Base):

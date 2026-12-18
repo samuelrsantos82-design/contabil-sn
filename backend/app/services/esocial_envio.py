@@ -30,7 +30,9 @@ URL_CONSULTA = {
     2: "https://webservices.producaorestrita.esocial.gov.br/servicos/empregador/consultarloteeventos/WsConsultarLoteEventos.svc",
 }
 NS_SRV_ENVIO = "http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/v1_1_0"
-NS_SRV_CONSULTA = "http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/consulta/retornoProcessamento/v1_0_0"
+# v0.15.1: o serviço de consulta é v1_1_0 (WSDL WsConsultarLoteEventos-v1_1_0); com v1_0_0 o e-Social
+# responde HTTP 500 "ContractFilter mismatch". O XML de dentro (consultaLoteEventos) continua v1_0_0.
+NS_SRV_CONSULTA = "http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/consulta/retornoProcessamento/v1_1_0"
 NS_LOTE = "http://www.esocial.gov.br/schema/lote/eventos/envio/v1_1_1"
 NS_CONSULTA = "http://www.esocial.gov.br/schema/lote/eventos/envio/consulta/retornoProcessamento/v1_0_0"
 ACAO_ENVIO = NS_SRV_ENVIO + "/ServicoEnviarLoteEventos/EnviarLoteEventos"

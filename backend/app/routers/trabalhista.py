@@ -663,6 +663,9 @@ def _fases_empresa(db: Session, e: Empresa, comp: date) -> dict:
             st, txt = "erro", f"{n['rejeitado']} evento(s) com erro no e-Social. Corrija e envie de novo."
         elif n["enviado"]:
             st, txt = "processando", f"{n['enviado']} evento(s) aguardando o processamento do e-Social"
+            pendente = next((l for l in lotes if l.fase == f and l.situacao == "enviado" and l.erro_consulta), None)
+            if pendente:
+                st, txt = "erro", f"Falha ao consultar o retorno do lote {pendente.protocolo}: {pendente.erro_consulta}"
         elif n["aceito"] == len(estados):
             st, txt = "concluido", f"{n['aceito']} evento(s) aceito(s)"
         elif any(a not in ("concluido", "sem_eventos") for a in anterior):
@@ -685,7 +688,8 @@ def _fases_empresa(db: Session, e: Empresa, comp: date) -> dict:
                         "id": lote.id, "protocolo": lote.protocolo, "situacao": lote.situacao,
                         "cd_resposta": lote.cd_resposta, "desc_resposta": lote.desc_resposta,
                         "ocorrencias": _ocorr(lote.ocorrencias), "eventos": lote.eventos,
-                        "enviado_em": utc(lote.enviado_em), "consultado_em": utc(lote.consultado_em) if lote.consultado_em else None}}
+                        "enviado_em": utc(lote.enviado_em), "erro_consulta": lote.erro_consulta,
+                        "consultado_em": utc(lote.consultado_em) if lote.consultado_em else None}}
     return fases
 
 
@@ -818,9 +822,14 @@ def enviar_fase(fase: int, d: PedidoEnvio, db: Session = Depends(get_db)):
 
 def _consultar_lote(db: Session, lote: EsocialLote, cli: envio.ClienteEnvio) -> str:
     import json
-    r = cli.consultar(lote.protocolo)
     agora = datetime.now(timezone.utc)
     lote.consultado_em = agora
+    try:
+        r = cli.consultar(lote.protocolo)
+    except envio.ErroEnvio as ex:
+        lote.erro_consulta = str(ex)[:2000]
+        raise
+    lote.erro_consulta = None
     if r.aguardando:
         return "aguardando"
     lote.cd_resposta, lote.desc_resposta = r.cd_resposta, r.desc_resposta

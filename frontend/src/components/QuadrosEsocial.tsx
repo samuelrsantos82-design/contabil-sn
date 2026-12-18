@@ -8,7 +8,7 @@ type EventoFase = {
   tipo: string; referencia: string; descricao: string; pendencias: string[]; situacao: "aceito" | "enviado" | "rejeitado" | "pendente" | "pronto";
   recibo: string | null; erro: string | null; cd_resposta?: string | null; ocorrencias: Ocorrencia[]; enviado_em: string | null; importado?: boolean;
 };
-type Lote = { id: number; protocolo: string | null; situacao: string; cd_resposta: string | null; desc_resposta: string | null; ocorrencias: Ocorrencia[]; eventos: number; enviado_em: string; consultado_em: string | null };
+type Lote = { id: number; protocolo: string | null; situacao: string; cd_resposta: string | null; desc_resposta: string | null; ocorrencias: Ocorrencia[]; eventos: number; enviado_em: string; consultado_em: string | null; erro_consulta: string | null };
 type StatusFase = "concluido" | "processando" | "pronto" | "erro" | "pendente" | "bloqueado" | "aguardando" | "sem_eventos";
 type Fase = { status: StatusFase; pode_enviar: boolean; texto: string; contagem: Record<string, number>; eventos: EventoFase[]; lote: Lote | null };
 type LinhaEmpresa = { empresa_id: number; codigo?: string | null; razao_social: string; cnpj: string; certificado: string | null; certificado_ok: boolean; fases: Record<string, Fase> };
@@ -163,6 +163,9 @@ export default function QuadrosEsocial({ comp, empresaId, aoMudar }: { comp: str
                           <tr><td colSpan={linhas.length > 1 ? 6 : 5} className="bg-slate-50/70 px-5 py-3">
                             {f.lote && f.lote.situacao === "erro" && erros.length === 0 && (
                               <CaixaErro titulo={`Lote recusado${f.lote.cd_resposta ? ` (${f.lote.cd_resposta})` : ""}`} texto={f.lote.desc_resposta} ocorrencias={f.lote.ocorrencias} />
+                            )}
+                            {f.lote?.erro_consulta && f.lote.situacao === "enviado" && (
+                              <CaixaErro titulo={`Falha ao consultar o retorno do lote ${f.lote.protocolo ?? ""}`} texto={`${f.lote.erro_consulta} Os eventos foram recebidos pelo e-Social; use "Consultar retorno" de novo.`} ocorrencias={[]} />
                             )}
                             {f.eventos.length === 0 ? <p className="text-xs text-slate-400">{f.texto}</p> : (
                               <ul className="space-y-2">
