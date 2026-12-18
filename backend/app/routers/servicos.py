@@ -7,6 +7,10 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Empresa, NotaFiscal, Servico
 from ..security import usuario_atual
+import os
+from datetime import datetime, timezone
+
+from ..services import analista, configuracoes
 from ..services.servicos import ANEXOS, formatar_codigo, importar_das_notas, normalizar_codigo, proximo_codigo
 
 router = APIRouter(prefix="/api/servicos", tags=["servicos"], dependencies=[Depends(usuario_atual)])
@@ -54,7 +58,11 @@ def publico(s: Servico, notas: int = 0, empresas: int = 0) -> dict:
     return {"id": s.id, "codigo": s.codigo, "codigo_tributacao": s.codigo_tributacao,
             "codigo_formatado": formatar_codigo(s.codigo_tributacao), "descricao": s.descricao,
             "anexo": s.anexo, "fator_r": bool(s.fator_r), "observacao": s.observacao, "origem": s.origem,
-            "notas": notas, "empresas": empresas, "atualizado_em": s.atualizado_em}
+            "notas": notas, "empresas": empresas, "atualizado_em": s.atualizado_em,
+            "classificado_por": s.classificado_por,
+            "ia": {"anexo": s.ia_anexo, "fator_r": bool(s.ia_fator_r), "justificativa": s.ia_justificativa,
+                   "confianca": s.ia_confianca, "em": s.ia_em,
+                   "igual": s.ia_anexo == s.anexo and bool(s.ia_fator_r) == bool(s.fator_r)} if s.ia_anexo else None}
 
 
 def _aplicar(db: Session, s: Servico, d: DadosServico):
@@ -63,8 +71,13 @@ def _aplicar(db: Session, s: Servico, d: DadosServico):
     outro = db.scalar(select(Servico).where(Servico.codigo_tributacao == d.codigo_tributacao, Servico.id != (s.id or 0)))
     if outro:
         raise HTTPException(400, f"Este código de tributação já está cadastrado no serviço código {outro.codigo}")
+    mudou = (d.anexo, d.fator_r) != (s.anexo, bool(s.fator_r))
     for k, v in d.model_dump().items():
         setattr(s, k, v)
+    if mudou:
+        # igual à sugestão do Analista = aceitou a sugestão; diferente = decisão do usuário
+        s.classificado_por = ("analista" if d.anexo and (d.anexo, d.fator_r) == (s.ia_anexo, bool(s.ia_fator_r))
+                              else "manual" if d.anexo else None)
 
 
 @router.get("")
@@ -124,3 +137,78 @@ def importar(db: Session = Depends(get_db)):
     novos = importar_das_notas(db)
     db.commit()
     return {"novos": novos}
+
+
+# ---- v0.18.2: Analista de IA ----
+MAX_POR_PEDIDO = 150
+
+
+class PedidoAnalista(BaseModel):
+    # sem_anexo = serviços ainda não classificados | ids = os escolhidos
+    escopo: str = "sem_anexo"
+    ids: list[int] = []
+
+
+def _chave(db: Session) -> tuple[str | None, str | None]:
+    api_key = configuracoes.ler(db, "gemini_api_key")
+    if not api_key and not os.environ.get("GEMINI_API_KEY") and not os.environ.get("GOOGLE_API_KEY"):
+        raise HTTPException(400, "Configure a chave gratuita do Google Gemini em Configurações > Analista (IA)")
+    return api_key, configuracoes.ler(db, "gemini_modelo")
+
+
+@router.post("/analista")
+def analisar(pedido: PedidoAnalista, db: Session = Depends(get_db)):
+    """Pede ao Analista de IA a sugestão de anexo e Fator R. Só grava a sugestão: o anexo do serviço
+    muda quando o usuário aceita (Usar sugestão / Aplicar sugestões)."""
+    import time
+    q = select(Servico).order_by(Servico.codigo)
+    if pedido.escopo == "ids":
+        q = q.where(Servico.id.in_(pedido.ids or [0]))
+    else:
+        q = q.where(Servico.anexo.is_(None))
+    alvos = list(db.scalars(q))[:MAX_POR_PEDIDO]
+    if not alvos:
+        raise HTTPException(400, "Nenhum serviço para analisar neste filtro")
+    api_key, modelo = _chave(db)
+    por_cod = {s.codigo_tributacao: s for s in alvos}
+    feitos, erros = 0, []
+    for i in range(0, len(alvos), analista.TAMANHO_LOTE):
+        if i:
+            time.sleep(analista.INTERVALO_ENTRE_LOTES)
+        lote = alvos[i:i + analista.TAMANHO_LOTE]
+        try:
+            res = analista.classificar_servicos([(s.codigo_tributacao, s.descricao) for s in lote], api_key=api_key, modelo=modelo)
+        except analista.ErroAnalista as ex:
+            erros.append(str(ex))
+            break
+        agora = datetime.now(timezone.utc)
+        for r in res:
+            s = por_cod.get(r.codigo)
+            if s is None:
+                continue
+            s.ia_anexo, s.ia_fator_r, s.ia_justificativa = r.anexo, r.fator_r, r.justificativa[:600]
+            s.ia_confianca, s.ia_em = r.confianca, agora
+            feitos += 1
+        db.commit()
+    if not feitos and erros:
+        raise HTTPException(502, erros[0])
+    return {"analisados": feitos, "pedidos": len(alvos), "erros": erros}
+
+
+class PedidoAplicar(BaseModel):
+    ids: list[int]
+
+
+@router.post("/aplicar-sugestoes")
+def aplicar_sugestoes(pedido: PedidoAplicar, db: Session = Depends(get_db)):
+    """Usa a sugestão do Analista como anexo e Fator R dos serviços escolhidos."""
+    n = 0
+    for s in db.scalars(select(Servico).where(Servico.id.in_(pedido.ids or [0]))):
+        if not s.ia_anexo:
+            continue
+        s.anexo, s.fator_r, s.classificado_por = s.ia_anexo, bool(s.ia_fator_r) and s.ia_anexo in ("III", "V"), "analista"
+        if not s.observacao and s.ia_justificativa:
+            s.observacao = s.ia_justificativa[:400]
+        n += 1
+    db.commit()
+    return {"aplicados": n}
