@@ -20,6 +20,7 @@ type Dominios = Record<"tipos_evento" | "inatividade" | "tipos_beneficiario" | "
 type DeclReceita = { ano: number; id_defis: string; tipo: string; tipo_nome: string | null; transmitida_em: string | null };
 
 const fmtDataHora = (d: string) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+const ANOS = Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i);
 const anoPadrao = new Date().getFullYear() - 1; // a DEFIS entregue neste ano é do ano-calendário anterior
 
 async function abrirPdf(url: string) {
@@ -57,8 +58,16 @@ export default function Defis() {
   const [fRazao, setFRazao] = useState("");
   const [fCnpj, setFCnpj] = useState("");
 
-  const carregar = () => api.get<{ linhas: Linha[] }>(`/api/defis?ano=${ano}`).then((r) => setLinhas(r.linhas)).catch((e) => avisar("erro", e.message));
+  // v0.17.8: situação dos últimos 6 anos, para pintar os botões (verde = entregue)
+  const [porAno, setPorAno] = useState<Record<number, Linha[]>>({});
+  const carregarAnos = () => Promise.all(ANOS.map((a) => api.get<{ linhas: Linha[] }>(`/api/defis?ano=${a}`).then((r) => [a, r.linhas] as const).catch(() => [a, null] as const)))
+    .then((rs) => setPorAno(Object.fromEntries(rs.filter(([, l]) => l).map(([a, l]) => [a, l!]))));
+  const carregar = () => api.get<{ linhas: Linha[] }>(`/api/defis?ano=${ano}`).then((r) => {
+    setLinhas(r.linhas);
+    setPorAno((p) => ({ ...p, [ano]: r.linhas }));
+  }).catch((e) => avisar("erro", e.message));
   useEffect(() => { setLinhas(null); carregar(); }, [ano]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { carregarAnos(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtradas = useMemo(() => {
     const cod = fCodigo.trim().toLowerCase(), raz = fRazao.trim().toLowerCase(), cnpj = fCnpj.replace(/\D/g, "");
@@ -70,7 +79,7 @@ export default function Defis() {
       .sort(compararCodigo);
   }, [linhas, fCodigo, fRazao, fCnpj, todas, empresa, naSelecao]);
 
-  if (editando) return <Editor eid={editando} ano={ano} onVoltar={() => { setEditando(null); carregar(); }} />;
+  if (editando) return <Editor eid={editando} ano={ano} onVoltar={() => { setEditando(null); carregar(); carregarAnos(); }} />;
 
   const n = { transmitida: 0, rascunho: 0, nao: 0 };
   filtradas.forEach((l) => { if (l.situacao === "transmitida") n.transmitida++; else if (l.situacao === "rascunho") n.rascunho++; else n.nao++; });
@@ -81,12 +90,26 @@ export default function Defis() {
         subtitulo="Declaração de Informações Socioeconômicas e Fiscais do Simples Nacional, transmitida pelo Integra Contador" />
       <Cartao semPadding>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            Ano-calendário
-            <select className="input w-28!" value={ano} onChange={(e) => setAno(Number(e.target.value))}>
-              {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i).map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
-          </label>
+          <span className="text-sm text-slate-600">Ano-calendário</span>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Ano-calendário">
+            {ANOS.map((a) => {
+              const doAno = (porAno[a] ?? []).filter((l) => naSelecao(l.empresa_id));
+              const entregues = doAno.filter((l) => l.situacao === "transmitida").length;
+              const entregue = doAno.length > 0 && entregues === doAno.length;
+              const sel = a === ano;
+              const cor = entregue
+                ? (sel ? "border-emerald-600 bg-emerald-600 text-white" : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100")
+                : (sel ? "border-slate-600 bg-slate-600 text-white" : "border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200");
+              return (
+                <button key={a} role="radio" aria-checked={sel} onClick={() => setAno(a)}
+                  title={porAno[a] ? (doAno.length ? `${entregues} de ${doAno.length} empresa(s) com a DEFIS entregue` : "Nenhuma empresa neste ano") : "Carregando"}
+                  className={`flex min-w-[4.5rem] flex-col items-center rounded-xl border px-3 py-1 leading-tight transition ${cor} ${sel ? "shadow-md ring-2 ring-offset-1 " + (entregue ? "ring-emerald-300" : "ring-slate-300") : ""}`}>
+                  <span className="text-sm font-semibold">{a}</span>
+                  <span className={`text-[10px] ${sel ? "text-white/85" : "opacity-70"}`}>{porAno[a] ? (doAno.length ? `${entregues}/${doAno.length}` : "—") : "…"}</span>
+                </button>
+              );
+            })}
+          </div>
           <span className="text-xs text-slate-400">A DEFIS {ano + 1} declara o ano de {ano} (prazo: 31 de março de {ano + 1}).</span>
           <span className="ml-auto flex gap-2 text-sm">
             <Selo cor="verde">{n.transmitida} transmitida(s)</Selo><Selo cor="azul">{n.rascunho} rascunho(s)</Selo><Selo>{n.nao} não iniciada(s)</Selo>
