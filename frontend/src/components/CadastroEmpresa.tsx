@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BadgeCheck, Briefcase, HandCoins, Building2, CheckCircle2, ChevronDown, IdCard, Landmark, Mail, MapPin, NotebookPen, Phone, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
-import { api, brl, CnaeEmpresa, Contador, Empresa, fmtCnpj, Socio } from "../api";
+import { api, brl, CnaeEmpresa, Contador, Empresa, fmtCnpj, PlanoContas, Socio } from "../api";
 import { Botao, Campo, Selo, useAviso } from "./ui";
 import { SeloCnae } from "../pages/Empresas";
 
@@ -33,7 +33,7 @@ type Form = {
   codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
   data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; tributacao_anexo: "padrao" | "servico"; ativa: boolean;
   cnaes: CnaeEmpresa[] | null;
-  logradouro: string; numero: string; complemento: string; bairro: string; cep: string; contador_id: number | null;
+  logradouro: string; numero: string; complemento: string; bairro: string; cep: string; contador_id: number | null; plano_contas_id: number | null;
   telefone: string; email: string; natureza_juridica: string; competencia_inicio: string;
   capital: number; socios: SocioForm[]; observacao: string;
   esocial_ini_valid: string; esocial_class_trib: string; esocial_ind_des_folha: number; esocial_ind_opt_reg_eletron: number; esocial_ind_porte: boolean;
@@ -85,7 +85,7 @@ function formDe(e?: Empresa): Form {
     municipio: e?.municipio ?? "", uf: e?.uf ?? "", data_abertura: e?.data_abertura ?? "", anexo_padrao: e?.anexo_padrao ?? "III",
     fator_r: e?.fator_r ?? false, anexo_manual: e?.anexo_manual ?? false, tributacao_anexo: e?.tributacao_anexo === "servico" ? "servico" : "padrao", ativa: e?.ativa ?? true, cnaes: null,
     logradouro: e?.logradouro ?? "", numero: e?.numero ?? "", complemento: e?.complemento ?? "", bairro: e?.bairro ?? "",
-    cep: fmtCep(e?.cep ?? ""), contador_id: e?.contador_id ?? null,
+    cep: fmtCep(e?.cep ?? ""), contador_id: e?.contador_id ?? null, plano_contas_id: e?.plano_contas_id ?? null,
     telefone: e?.telefone ?? "", email: e?.email ?? "", natureza_juridica: e?.natureza_juridica ?? "", competencia_inicio: e?.competencia_inicio ?? "",
     capital: Number(e?.capital_social || 0), socios: (e?.socios ?? []).map(socioDe), observacao: e?.observacao ?? "",
     esocial_ini_valid: e?.esocial_ini_valid ?? "", esocial_class_trib: e?.esocial_class_trib ?? "", esocial_ind_des_folha: e?.esocial_ind_des_folha ?? 0,
@@ -129,6 +129,8 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
   const [tentouSalvar, setTentouSalvar] = useState(false);
   const [contadores, setContadores] = useState<Contador[]>([]);
   useEffect(() => { api.get<Contador[]>("/api/contadores").then(setContadores).catch(() => {}); }, []);
+  const [planos, setPlanos] = useState<PlanoContas[]>([]);
+  useEffect(() => { api.get<PlanoContas[]>("/api/planos-contas").then(setPlanos).catch(() => {}); }, []);
   const set = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
   const setSocio = (i: number, p: Partial<SocioForm>) => setForm((f) => ({ ...f, socios: f.socios.map((s, j) => (j === i ? { ...s, ...p } : s)) }));
 
@@ -174,6 +176,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
         anexo_padrao: form.anexo_padrao, fator_r: form.fator_r, anexo_manual: form.anexo_manual, tributacao_anexo: form.tributacao_anexo, ativa: form.ativa,
         cnaes: form.cnaes ?? undefined, cep: form.cep.replace(/\D/g, "") || null, logradouro: nulo(form.logradouro),
         numero: nulo(form.numero), complemento: nulo(form.complemento), bairro: nulo(form.bairro), contador_id: form.contador_id,
+        plano_contas_id: form.plano_contas_id ?? (!empresa && planos.length === 1 ? planos[0].id : null),
         telefone: nulo(form.telefone), email: nulo(form.email), natureza_juridica: nulo(form.natureza_juridica),
         competencia_inicio: form.competencia_inicio || null, capital_social: form.capital ? form.capital.toFixed(2) : null,
         observacao: nulo(form.observacao),
@@ -252,7 +255,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
         </div>
 
         <div key={aba} className="surgir min-h-[26rem] px-6 pb-2 pt-6">
-          {aba === "empresa" && <AbaEmpresa form={form} set={set} consultar={consultar} consultando={consultando} contadores={contadores} novo={!empresa} tentou={tentouSalvar} />}
+          {aba === "empresa" && <AbaEmpresa form={form} set={set} consultar={consultar} consultando={consultando} contadores={contadores} planos={planos} novo={!empresa} tentou={tentouSalvar} />}
           {aba === "atividades" && <AbaAtividades form={form} set={set} cnaes={cnaes} />}
           {aba === "quadro" && <AbaQuadro form={form} set={set} setSocio={setSocio} erros={erros} />}
           {aba === "esocial" && <AbaEsocial form={form} set={set} cnaes={cnaes} />}
@@ -295,7 +298,7 @@ function Secao({ titulo, dica, acao }: { titulo: string; dica?: string; acao?: R
 
 type PropsAba = { form: Form; set: (p: Partial<Form>) => void };
 
-function AbaEmpresa({ form, set, consultar, consultando, contadores, novo, tentou }: PropsAba & { consultar: () => void; consultando: boolean; contadores: Contador[]; novo: boolean; tentou: boolean }) {
+function AbaEmpresa({ form, set, consultar, consultando, contadores, planos, novo, tentou }: PropsAba & { consultar: () => void; consultando: boolean; contadores: Contador[]; planos: PlanoContas[]; novo: boolean; tentou: boolean }) {
   const invalido = (cond: boolean) => (tentou && cond ? " border-rose-300! ring-4 ring-rose-50" : "");
   return (
     <div className="space-y-6">
@@ -354,6 +357,13 @@ function AbaEmpresa({ form, set, consultar, consultando, contadores, novo, tento
           <div className="col-span-1"><Campo rotulo="Situação">
             <select className="input" value={form.ativa ? "1" : "0"} onChange={(e) => set({ ativa: e.target.value === "1" })}>
               <option value="1">Ativo</option><option value="0">Inativo</option>
+            </select>
+          </Campo></div>
+          <div className="col-span-3"><Campo rotulo="Plano de Contas" dica={planos.length ? "Plano usado pela empresa (Contábil › Plano de Contas)" : "Cadastre em Contábil › Plano de Contas"}>
+            <select className="input" value={form.plano_contas_id ?? (planos.length === 1 && novo ? planos[0].id : "")}
+              onChange={(e) => set({ plano_contas_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">— nenhum —</option>
+              {planos.map((p) => <option key={p.id} value={p.id}>{p.codigo} · {p.nome}</option>)}
             </select>
           </Campo></div>
         </div>

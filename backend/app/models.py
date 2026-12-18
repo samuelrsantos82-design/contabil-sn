@@ -54,6 +54,49 @@ class Contador(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
+class PlanoContas(Base):
+    """v0.21.0: plano de contas (Contábil > Plano de Contas), com código e nome; cada empresa usa um."""
+    __tablename__ = "planos_contas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(20), unique=True)
+    nome: Mapped[str] = mapped_column(String(160))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+    contas: Mapped[list["ContaContabil"]] = relationship(
+        cascade="all, delete-orphan", back_populates="plano", order_by="ContaContabil.classificacao")
+
+
+class ContaContabil(Base):
+    """v0.21.0: conta do plano. A classificação (1.1.01.001) define a hierarquia;
+    sintética agrupa contas, analítica recebe lançamentos."""
+    __tablename__ = "contas_contabeis"
+    __table_args__ = (UniqueConstraint("plano_id", "classificacao"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plano_id: Mapped[int] = mapped_column(ForeignKey("planos_contas.id", ondelete="CASCADE"), index=True)
+    classificacao: Mapped[str] = mapped_column(String(40))
+    codigo: Mapped[int | None] = mapped_column(Integer)  # código reduzido (só analíticas)
+    nome: Mapped[str] = mapped_column(String(200))
+    tipo: Mapped[str] = mapped_column(String(1), default="A")  # S sintética | A analítica
+    natureza: Mapped[str] = mapped_column(String(1), default="D")  # D devedora | C credora
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    plano: Mapped[PlanoContas] = relationship(back_populates="contas")
+
+
+class LancamentoContabil(Base):
+    """v0.21.0: lançamento contábil (partida dobrada). Por enquanto só garante que
+    uma conta com lançamento não seja excluída; a tela de lançamentos vem depois."""
+    __tablename__ = "lancamentos_contabeis"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    data: Mapped[date] = mapped_column(Date)
+    conta_debito_id: Mapped[int] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="RESTRICT"), index=True)
+    conta_credito_id: Mapped[int] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="RESTRICT"), index=True)
+    valor: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    historico: Mapped[str | None] = mapped_column(Text)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
 class Empresa(Base):
     __tablename__ = "empresas"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -82,6 +125,8 @@ class Empresa(Base):
     capital_social: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     observacao: Mapped[str | None] = mapped_column(Text)
     contador_id: Mapped[int | None] = mapped_column(ForeignKey("contadores.id", ondelete="SET NULL"))
+    # v0.21.0: plano de contas usado pela empresa (Contábil > Plano de Contas)
+    plano_contas_id: Mapped[int | None] = mapped_column(ForeignKey("planos_contas.id", ondelete="SET NULL"))
     data_abertura: Mapped[date | None] = mapped_column(Date)
     # v0.13.0: dados do empregador no e-Social (S-1000 e S-1005)
     esocial_ini_valid: Mapped[date | None] = mapped_column(Date)  # início da validade (mês/ano)
@@ -116,6 +161,7 @@ class Empresa(Base):
 
     certificado: Mapped[Certificado | None] = relationship()
     contador: Mapped[Contador | None] = relationship()
+    plano_contas: Mapped["PlanoContas | None"] = relationship()
     cnaes: Mapped[list["EmpresaCnae"]] = relationship(
         cascade="all, delete-orphan", order_by="(EmpresaCnae.principal.desc(), EmpresaCnae.codigo)")
     socios: Mapped[list["EmpresaSocio"]] = relationship(

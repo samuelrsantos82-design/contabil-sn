@@ -43,6 +43,7 @@ export type Empresa = {
   certificado?: { titular: string; validade: string };
   logradouro?: string | null; numero?: string | null; complemento?: string | null; bairro?: string | null; cep?: string | null;
   responsavel_legal?: string | null; contador_id?: number | null; endereco_completo?: string;
+  plano_contas_id?: number | null; plano_contas?: { id: number; codigo: string; nome: string } | null;
   contador?: { id: number; nome: string; crc?: string | null } | null;
   telefone?: string | null; email?: string | null; natureza_juridica?: string | null; competencia_inicio?: string | null;
   capital_social?: string | number | null; observacao?: string | null; socios?: Socio[];
@@ -53,6 +54,7 @@ export type Empresa = {
 export type Socio = { id?: number; cpf?: string | null; nome: string; qualificacao?: string | null; responsavel_legal: boolean; valor_cotas: string | number; cpf_parcial?: string | null;
   tem_pro_labore?: boolean; valor_pro_labore?: string | number | null; dependentes_irrf?: number };
 export type Contador = { id: number; codigo?: string | null; nome: string; cpf?: string | null; crc?: string | null; empresas: number };
+export type PlanoContas = { id: number; codigo: string; nome: string; contas: number; empresas: number; lancamentos: number };
 export const fmtCpf = (c?: string | null) => (c && c.length === 11 ? c.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : c ?? "");
 export type Nota = {
   id: number; chave_acesso: string; tipo: "emitida" | "recebida"; numero?: string; data_emissao?: string;

@@ -35,6 +35,7 @@ def init_db():
     tinha_tomadores = inspect(engine).has_table("tomadores")
     tinha_servicos = inspect(engine).has_table("servicos")
     tinha_agendamentos = inspect(engine).has_table("agendamentos_apuracao")
+    tinha_planos = inspect(engine).has_table("planos_contas")
     tinha_comp_inicio = inspect(engine).has_table("empresas") and any(
         c["name"] == "competencia_inicio" for c in inspect(engine).get_columns("empresas"))
     Base.metadata.create_all(engine)
@@ -50,6 +51,25 @@ def init_db():
     if not tinha_agendamentos:
         _preparar_apuracao_automatica(engine)
     _carregar_ctribnac(engine)
+    if not tinha_planos:
+        _preparar_plano_contas(engine)
+
+
+def _preparar_plano_contas(engine):
+    """v0.21.0: cria o Plano de Contas Padrão e o deixa como plano das empresas já cadastradas."""
+    from sqlalchemy import update
+    from sqlalchemy.orm import Session
+
+    from .models import Empresa
+    from .services.plano_contas import garantir_padrao, PADRAO_CODIGO
+    from .models import PlanoContas
+
+    with Session(engine) as db:
+        garantir_padrao(db)
+        plano = db.query(PlanoContas).filter_by(codigo=PADRAO_CODIGO).first()
+        if plano:
+            db.execute(update(Empresa).where(Empresa.plano_contas_id.is_(None)).values(plano_contas_id=plano.id))
+        db.commit()
 
 
 def _carregar_ctribnac(engine):

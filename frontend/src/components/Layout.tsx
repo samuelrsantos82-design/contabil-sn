@@ -73,7 +73,7 @@ export default function Layout() {
     { para: "/trabalhista/rubricas", rotulo: "Rubricas", icone: Receipt, grupo: "Trabalhista", descricao: "Tabela de rubricas (S-1010)" },
     { para: "/trabalhista/lotacoes", rotulo: "Lotação Tributária", icone: Layers, grupo: "Trabalhista", descricao: "FPAS e terceiros (S-1020)" },
     { para: "/trabalhista/tabelas-calculo", rotulo: "Tabelas de Cálculo", icone: Table2, grupo: "Trabalhista", descricao: "INSS e Imposto de Renda do pró-labore" },
-    { para: "/contabil/plano-de-contas", rotulo: "Plano de Contas", icone: ListTree, grupo: "Contábil", descricao: "Em breve" },
+    { para: "/contabil/plano-de-contas", rotulo: "Plano de Contas", icone: ListTree, grupo: "Contábil", descricao: "Planos de contas, código reduzido e Excel" },
     { para: "/contabil/configuracao", rotulo: "Configuração Contábil", icone: SlidersHorizontal, grupo: "Contábil", descricao: "Em breve" },
     { para: "/contabil/balancete", rotulo: "Balancete", icone: Scale, grupo: "Contábil", descricao: "Em breve" },
     { para: "/relatorio", rotulo: "Relatório Analítico", icone: PieChart, grupo: "Análises", descricao: "Evolução de receita, tributos e clientes" },
