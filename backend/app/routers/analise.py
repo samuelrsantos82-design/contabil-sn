@@ -179,7 +179,8 @@ def alertas_empresa(db: Session, e: Empresa, comp: date, cert_escritorio, agora:
     venc = vencimento_das(comp)
     dias = (venc - agora.date()).days
     a = db.scalar(select(Apuracao).where(Apuracao.empresa_id == e.id, Apuracao.competencia == comp))
-    if n_mes and not (a and a.das_gerado_em) and dias <= 5:
+    from .apuracao import sem_das_a_pagar
+    if n_mes and not (a and (a.das_gerado_em or sem_das_a_pagar(a))) and dias <= 5:
         quando = f"venceu há {-dias} dia(s)" if dias < 0 else "vence hoje" if dias == 0 else f"vence em {dias} dia(s)"
         add("alta", "prazo", "DAS ainda não gerado", f"O DAS da competência {quando} ({venc:%d/%m/%Y}).", "/apuracao")
     return out
@@ -437,7 +438,10 @@ def auditoria(db: Session, e: Empresa, comp: date, res, folha12: D, a: Apuracao 
     # 6. Guia DAS vencida
     venc = vencimento_das(comp)
     dias = (venc - agora.date()).days
-    if a and a.das_gerado_em:
+    from .apuracao import sem_das_a_pagar
+    if a and sem_das_a_pagar(a):
+        itens.append(_item("vencimento", "Guia DAS", "ok", "Sem DAS a pagar: declaração transmitida com valor 0,00."))
+    elif a and a.das_gerado_em:
         itens.append(_item("vencimento", "Guia DAS", "ok", f"DAS gerado. Vencimento {venc:%d/%m/%Y}."))
     elif dias < 0:
         itens.append(_item("vencimento", "Guia DAS vencida", "erro", f"Venceu em {venc:%d/%m/%Y}: a guia terá multa e juros."))

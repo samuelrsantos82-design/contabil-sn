@@ -65,7 +65,10 @@ def _status_etapas(e: Empresa, a: Apuracao | None, n_notas: int, etapa: str, com
         st["transmissao"] = ("execucao", "Pronta para transmitir")
     else:
         st["transmissao"] = ("aguardando", "Não transmitida")
-    if erro[0] == "das":
+    from .apuracao import sem_das_a_pagar
+    if a and sem_das_a_pagar(a):
+        st["das"] = ("concluido", "Sem DAS a pagar")
+    elif erro[0] == "das":
         st["das"] = ("erro", erro[1])
     elif a and a.das_gerado_em:
         st["das"] = ("concluido", "DAS gerado")
@@ -97,7 +100,8 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
     cert_escritorio = cfg.certificado if cfg else None
     for e in db.scalars(select(Empresa).where(Empresa.ativa.is_(True), na_competencia(comp)).order_by(Empresa.razao_social)):
         a = apuracoes.get(e.id)
-        if a and a.das_gerado_em:
+        from .apuracao import sem_das_a_pagar
+        if a and (a.das_gerado_em or sem_das_a_pagar(a)):
             etapa = "concluido"
         elif a and a.situacao == "transmitida":
             etapa = "transmitido"
@@ -141,7 +145,7 @@ def esteira(competencia: str, db: Session = Depends(get_db)):
 @router.get("/apuracoes")
 def apuracoes(competencia: str, db: Session = Depends(get_db)):
     """Prévia da apuração de todas as empresas ativas numa competência."""
-    from .apuracao import dados_apuracao
+    from .apuracao import dados_apuracao, sem_das_a_pagar
     try:
         comp = date.fromisoformat(competencia + "-01")
     except ValueError:
@@ -158,7 +162,7 @@ def apuracoes(competencia: str, db: Session = Depends(get_db)):
             calc = {"receita_mes": None, "rbt12": None, "valor_das": None, "quantidade_notas": 0, "erro": str(ex)}
         linhas.append({"empresa_id": e.id, "codigo": e.codigo, "razao_social": e.razao_social, "cnpj": e.cnpj,
                        **calc, "situacao": a.situacao if a else None,
-                       "das_gerado": bool(a and a.das_gerado_em), "fechada": bool(a and a.fechada),
+                       "das_gerado": bool(a and a.das_gerado_em), "sem_das": bool(a and sem_das_a_pagar(a)), "fechada": bool(a and a.fechada),
                        "valor_salvo": str(a.valor_das) if a else None})
     return linhas
 

@@ -1,5 +1,6 @@
 import json
-from datetime import date, datetime, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -138,10 +139,18 @@ def dados_apuracao(db: Session, e: Empresa, comp: date):
     return res, len(do_mes), folha12
 
 
+def sem_das_a_pagar(a: Apuracao | None) -> bool:
+    """v0.18.1: declaração transmitida com valor 0,00 não tem DAS (o PGDAS-D não gera guia)."""
+    if not a or a.situacao != "transmitida":
+        return False
+    valor = a.pgdas_valor if a.pgdas_valor is not None else a.valor_das
+    return valor is not None and D(valor) <= 0
+
+
 def _publica(a: Apuracao | None):
     if not a:
         return None
-    return {"id": a.id, "competencia": a.competencia.strftime("%Y-%m"), "receita_mes": str(a.receita_mes),
+    return {"sem_das": sem_das_a_pagar(a), "id": a.id, "competencia": a.competencia.strftime("%Y-%m"), "receita_mes": str(a.receita_mes),
             "rbt12": str(a.rbt12), "valor_das": str(a.valor_das), "situacao": a.situacao,
             "detalhes": json.loads(a.detalhes_json),
             "resposta_serpro": json.loads(a.resposta_serpro) if a.resposta_serpro else None,
@@ -433,10 +442,21 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas,
                              tipo=2 if pedido.retificadora else 1)
     pa = int(a.competencia.strftime("%Y%m"))
+    inicio = datetime.now(timezone.utc)
     try:
         resp = cliente_integra(db).declarar(e.cnpj, decl, pa, transmitir=pedido.transmitir)
     except ErroIntegra as ex:
         msg = str(ex)
+        if pedido.transmitir and erro_sem_certeza(ex):
+            # v0.18.1: o PGDAS-D às vezes responde 500 ("Houve um problema na transmissão") ou não responde,
+            # mas entrega a declaração. Antes de dar erro, confere na Receita se ela foi entregue agora.
+            conf = _confirmar_entrega(db, e, a, desde=inicio - timedelta(minutes=10))
+            if conf is not None:
+                _marcar_transmitida(db, e, a, conf, transmitir=True)
+                db.commit()
+                return _publica(a)
+            msg += (" → Conferi na Receita e a declaração desta competência não aparece como entregue agora. "
+                    "Se ela aparecer no e-CAC depois, use \"Confirmar entrega na Receita\" no card Transmitir.")
         if "folha de sal" in msg.lower() and "não há atividade" not in msg.lower():
             msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
                     "ou em Empresas > RBT12.")
@@ -447,28 +467,110 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
         registrar_erro(a, etapa, msg)
         db.commit()
         raise HTTPException(502, msg)
+    _marcar_transmitida(db, e, a, resp, pedido.transmitir)
+    db.commit()
+    return _publica(a)
+
+
+def erro_sem_certeza(ex: ErroIntegra) -> bool:
+    """Erro em que a Receita pode ter concluído a transmissão: sem resposta/504 ou erro interno (5xx)."""
+    m = str(ex)
+    return bool(getattr(ex, "indeterminado", False)) or bool(re.search(r"SERPRO \(5\d\d\)", m)) \
+        or "problema na transmiss" in m.lower() or "sem resposta do SERPRO" in m or "falha de comunicação" in m
+
+
+def _confirmar_entrega(db: Session, e: Empresa, a: Apuracao, desde: datetime | None) -> dict | None:
+    """Confere no PGDAS-D (CONSDECLARACAO13) se a competência tem declaração transmitida a partir de
+    `desde` (None = qualquer data). Se tem, devolve a última declaração (CONSULTIMADECREC14) para
+    gravar como transmitida; senão, None."""
+    from ..services import radar_pgdas as rp
+    cli = cliente_integra(db)
+    try:
+        periodos = rp.periodos_do_ano(cli.consultar_declaracoes(e.cnpj, a.competencia.year))
+    except ErroIntegra:
+        return None
+    info = periodos.get(a.competencia)
+    quando = info and info.get("transmitida_em")
+    if not quando:
+        return None
+    if desde is not None:
+        d = desde if desde.tzinfo else desde.replace(tzinfo=timezone.utc)
+        if quando < d:
+            return None
+    try:
+        resp = cli.ultima_declaracao(e.cnpj, int(a.competencia.strftime("%Y%m")))
+    except ErroIntegra:
+        resp = {"dados": {}}
+    dados = rp._primeiro(rp.dados_resposta(resp))
+    dados.setdefault("dataHoraTransmissao", quando.astimezone(rp.BRASILIA).strftime("%Y%m%d%H%M%S"))
+    if info.get("numero_declaracao"):
+        dados.setdefault("numeroDeclaracao", info["numero_declaracao"])
+    resp = dict(resp or {})
+    resp["dados"] = dados
+    resp["confirmada_na_receita"] = True
+    return resp
+
+
+def _valor_da_declaracao(resp: dict) -> float | None:
+    """Total devido lido do PDF da declaração (quando a transmissão foi confirmada pela consulta)."""
+    from ..services import radar_pgdas as rp
+    from ..services.pgdas_pdf import texto_pdf, total_devido
+    arq = rp.pdf_de(rp._primeiro(rp.dados_resposta(resp)).get("declaracao"))
+    if not arq:
+        return None
+    try:
+        t = total_devido(texto_pdf(arq[0]))
+        return float(t) if t is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _marcar_transmitida(db: Session, e: Empresa, a: Apuracao, resp: dict, transmitir: bool):
+    etapa = "transmitir" if transmitir else "serpro"
     limpar_erro(a, etapa)
-    if pedido.transmitir:
+    if transmitir:
         a.exige_retificadora = False
     a.resposta_serpro = json.dumps(resp, ensure_ascii=False, default=str)
     total = valor_devido(resp)
+    if total is None and resp.get("confirmada_na_receita"):
+        total = _valor_da_declaracao(resp)
     if total is not None:
         a.pgdas_valor, a.pgdas_em = D(f"{total:.2f}"), datetime.now(timezone.utc)
-        a.pgdas_origem = "transmissao" if pedido.transmitir else "calculo"
-    if pedido.transmitir:
+        a.pgdas_origem = "transmissao" if transmitir else "calculo"
+    if transmitir:
         # A receita declarada passa a valer no RBT12 dos meses seguintes
         from .empresas import gravar_historico
         gravar_historico(db, e.id, a.competencia, {"receita": a.receita_mes})
         # Radar PGDAS: data da transmissão, recibo e declaração
         from ..services.radar_pgdas import registrar_transmissao
         a.transmitida_em = registrar_transmissao(db, e.id, a.competencia, resp)
-    a.situacao = "transmitida" if pedido.transmitir else "calculada_serpro"
-    if pedido.transmitir:
+    a.situacao = "transmitida" if transmitir else "calculada_serpro"
+    if transmitir:
         # Transmitida: valores congelados (a alteração passa a ser por retificação)
         a.fechada, a.fechada_em = True, a.fechada_em or datetime.now(timezone.utc)
     dados = resp.get("dados") if isinstance(resp.get("dados"), dict) else {}
-    if dados.get("idDeclaracao"):
-        a.numero_declaracao = str(dados["idDeclaracao"])
+    if dados.get("idDeclaracao") or dados.get("numeroDeclaracao"):
+        a.numero_declaracao = str(dados.get("idDeclaracao") or dados.get("numeroDeclaracao"))
+
+
+@router.post("/{comp}/confirmar-transmissao")
+def confirmar_transmissao(eid: int, comp: str, db: Session = Depends(get_db)):
+    """v0.18.1: a transmissão deu erro, mas a declaração aparece entregue no e-CAC. Confere no PGDAS-D:
+    vale a declaração transmitida a partir de 15 minutos antes do erro registrado."""
+    e = _empresa(db, eid)
+    a = _salva(db, eid, _mes(comp))
+    if not a:
+        raise HTTPException(400, "Salve a apuração antes")
+    if a.situacao == "transmitida":
+        return _publica(a)
+    if a.erro_etapa != "transmitir" or not a.erro_em:
+        raise HTTPException(400, "Só dá para confirmar depois de uma transmissão que deu erro.")
+    desde = (a.erro_em if a.erro_em.tzinfo else a.erro_em.replace(tzinfo=timezone.utc)) - timedelta(minutes=15)
+    conf = _confirmar_entrega(db, e, a, desde=desde)
+    if conf is None:
+        raise HTTPException(404, f"O PGDAS-D não mostra declaração de {a.competencia:%m/%Y} entregue perto da hora do erro. "
+                                 "Se ela foi entregue antes por outro sistema, use a retificadora.")
+    _marcar_transmitida(db, e, a, conf, transmitir=True)
     db.commit()
     return _publica(a)
 
@@ -521,6 +623,13 @@ def _emitir_das(db: Session, e: Empresa, mes: date, confirmar_pendente: bool) ->
     import base64
 
     from ..services import radar_pgdas as rp
+    a0 = _salva(db, e.id, mes)
+    if sem_das_a_pagar(a0):
+        # Sem valor a pagar não há DAS: não é erro
+        if a0.erro_etapa == "das":
+            limpar_erro(a0, "das")
+            db.commit()
+        raise HTTPException(422, f"Sem DAS a pagar: a declaração de {mes:%m/%Y} foi transmitida com valor 0,00.")
     try:
         doc, reaproveitado = rp.emitir_das(db, lambda: cliente_integra(db), e.cnpj, e.id, mes,
                                            confirmar_pendente=confirmar_pendente)
@@ -573,6 +682,13 @@ def transmitir_gerar_das(eid: int, comp: str, pedido: PedidoTransmitirDas, db: S
             raise HTTPException(400, "Confirme a transmissão")
         enviar_serpro(eid, comp, PedidoSerpro(transmitir=True, confirmo=True, retificadora=pedido.retificadora), db)
         transmitiu = True
+    if sem_das_a_pagar(_salva(db, eid, mes)):
+        a = _salva(db, eid, mes)
+        if a.erro_etapa == "das":
+            limpar_erro(a, "das")
+            db.commit()
+        return {"apuracao": _publica(a), "transmitiu": transmitiu, "das": None, "das_erro": None,
+                "das_pendente": False, "sem_das": True}
     try:
         das = _emitir_das(db, e, mes, pedido.confirmar_pendente)
         erro, pendente = None, False
@@ -582,7 +698,7 @@ def transmitir_gerar_das(eid: int, comp: str, pedido: PedidoTransmitirDas, db: S
         das, erro, pendente = None, ex.detail, ex.status_code == 409
     a = _salva(db, eid, mes)
     return {"apuracao": _publica(a), "transmitiu": transmitiu, "das": das, "das_erro": erro,
-            "das_pendente": pendente}
+            "das_pendente": pendente, "sem_das": False}
 
 
 @router.get("/{comp}/declaracao-faturamento")
