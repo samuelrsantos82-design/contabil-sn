@@ -191,10 +191,10 @@ def s1005(e: Empresa, amb: int, seq: int = 1) -> Evento:
     x.campos(est, ("tpInsc", 1), ("nrInsc", e.cnpj), ("iniValid", ini))
     dados = x.sub(inc, "dadosEstab")
     x.sub(dados, "cnaePrep", cnae)
-    if e.aliq_rat or e.fap:
-        gil = x.sub(dados, "aliqGilrat")
-        x.sub(gil, "aliqRat", e.aliq_rat, opcional=True)
-        x.sub(gil, "fap", f"{Decimal(e.fap):.4f}" if e.fap else None, opcional=True)
+    # v0.15.3: o grupo aliqGilrat não vai. aliqRat só pode ser informada quando for DIFERENTE da
+    # alíquota da legislação para o CNAE preponderante, com o processo em procAdmJudRat (erro 1504);
+    # o FAP só quando diferente do fator oficial. Sem processo, o e-Social usa a alíquota da
+    # legislação e o FAP oficial. (Os campos RAT e FAP do cadastro ficam só para consulta.)
     return Evento("S-1005", e.cnpj, f"Estabelecimento {e.cnpj}", None, ide, x.bytes())
 
 
@@ -215,6 +215,17 @@ def s1010(e: Empresa, r: EsocialRubrica, amb: int, seq: int = 1) -> Evento:
 
 
 # ---------- S-1020 ----------
+SIMPLES_SUBSTITUIDA = ("01", "02", "03", "04")
+
+
+def cod_terceiros(e: Empresa, lot: EsocialLotacao) -> str:
+    """v0.15.3: para classificação tributária 01 a 04 (Simples Nacional e MEI) o e-Social exige
+    codTercs 0000 (erro 247); nos demais casos, o código da lotação (Tabela 4, FPAS/Terceiros)."""
+    if e.esocial_class_trib in SIMPLES_SUBSTITUIDA:
+        return "0000"
+    return lot.cod_terceiros
+
+
 def s1020(e: Empresa, lot: EsocialLotacao, amb: int, seq: int = 1) -> Evento:
     ide = gerar_id(e.cnpj, seq)
     x = _X("evtTabLotacao", ide)
@@ -225,7 +236,7 @@ def s1020(e: Empresa, lot: EsocialLotacao, amb: int, seq: int = 1) -> Evento:
     d = x.sub(inc, "dadosLotacao")
     x.sub(d, "tpLotacao", lot.tipo)
     fp = x.sub(d, "fpasLotacao")
-    x.campos(fp, ("fpas", lot.fpas), ("codTercs", lot.cod_terceiros), opcional=False)
+    x.campos(fp, ("fpas", lot.fpas), ("codTercs", cod_terceiros(e, lot)), opcional=False)
     return Evento("S-1020", lot.codigo, f"Lotação {lot.codigo}{' - ' + lot.descricao if lot.descricao else ''}",
                   None, ide, x.bytes())
 

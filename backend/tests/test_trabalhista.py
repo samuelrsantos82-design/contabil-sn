@@ -195,7 +195,8 @@ def test_importar_xml_do_esocial(client):
     r = client.post("/api/trabalhista/importar-xml", files={"arquivo": ("eventos.zip", pacote, "application/zip")}).json()
     assert r["importados"] == {"S-1000": 1, "S-1005": 1, "S-1010": 3, "S-1020": 1, "S-2300": 1}, r
     emp = client.get(f"/api/empresas/{e['id']}").json()
-    assert emp["esocial_class_trib"] == "01" and emp["esocial_ini_valid"] == "2021-05" and emp["aliq_rat"] == 1
+    # v0.15.3: o S-1005 gerado não leva mais a alíquota RAT (só com processo), então ela não volta
+    assert emp["esocial_class_trib"] == "01" and emp["esocial_ini_valid"] == "2021-05" and emp["aliq_rat"] is None
     s = emp["socios"][0]
     assert s["id"] == sid and s["tem_pro_labore"] is True and s["sexo"] == "M" and s["cbo"] == "121010"
     assert s["esocial_inicio"] == "2024-01-10" and s["esocial_categoria"] == "723"

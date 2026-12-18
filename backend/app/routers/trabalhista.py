@@ -346,15 +346,16 @@ class PedidoPadrao(BaseModel):
 
 @router.post("/lotacoes/padrao")
 def lotacao_padrao(d: PedidoPadrao, db: Session = Depends(get_db)):
-    """Cria a lotação 001 (FPAS 515, terceiros 0115) nas empresas que ainda não têm lotação."""
+    """Cria a lotação 001 (FPAS 515; terceiros 0000 no Simples/MEI, 0115 nos demais) nas empresas sem lotação."""
     criadas = 0
     for eid in d.empresa_ids:
         e = _empresa(db, eid)
         if db.scalar(select(EsocialLotacao.id).where(EsocialLotacao.empresa_id == eid)):
             continue
         ini = e.esocial_ini_valid or (date(e.data_abertura.year, e.data_abertura.month, 1) if e.data_abertura else date(2021, 5, 1))
+        tercs = "0000" if e.esocial_class_trib in ev.SIMPLES_SUBSTITUIDA else "0115"
         db.add(EsocialLotacao(empresa_id=eid, codigo="001", descricao="Lotação padrão", tipo="01", fpas="515",
-                              cod_terceiros="0115", inicio_validade=ini))
+                              cod_terceiros=tercs, inicio_validade=ini))
         criadas += 1
     db.commit()
     return {"criadas": criadas}
