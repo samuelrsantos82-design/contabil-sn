@@ -10,6 +10,7 @@ import Painel from "./pages/Painel";
 import Empresas from "./pages/Empresas";
 import Notas from "./pages/Notas";
 import Apuracao from "./pages/Apuracao";
+import ApuracaoAutomatica from "./pages/ApuracaoAutomatica";
 import Certificados from "./pages/Certificados";
 import CnaePagina from "./pages/Cnae";
 import Usuarios from "./pages/Usuarios";
@@ -61,6 +62,7 @@ export default function App() {
                 <Route path="empresas" element={<Empresas />} />
                 <Route path="notas" element={<Notas />} />
                 <Route path="apuracao" element={<Apuracao />} />
+                <Route path="rotinas-apuracao" element={<ApuracaoAutomatica />} />
                 <Route path="radar-pgdas" element={<RadarPgdas />} />
                 <Route path="defis" element={<Defis />} />
                 <Route path="esocial" element={<RadarEsocial />} />

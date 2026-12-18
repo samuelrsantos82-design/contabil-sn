@@ -7,6 +7,8 @@ def client(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CONTABIL_DATA_DIR", str(tmp_path))
     # Os testes cobrem o sistema com login; o modo sem login tem teste próprio
     monkeypatch.setenv("CONTABIL_LOGIN", getattr(request, "param", "true"))
+    # O agendador da Apuração automática não roda nos testes (eles chamam o robô direto)
+    monkeypatch.setenv("CONTABIL_AGENDADOR", "false")
     from app import db
     from app.config import get_settings
     get_settings.cache_clear()

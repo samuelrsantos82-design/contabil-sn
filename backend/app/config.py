@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # administrador). Para religar: variável de ambiente CONTABIL_LOGIN=true.
     login: bool = False
     token_horas: int = 12
+    # v0.20.0: agendador da Apuração automática (confere as rotinas a cada minuto)
+    agendador: bool = True
 
     @property
     def db_url(self) -> str:
