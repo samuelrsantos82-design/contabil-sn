@@ -186,8 +186,8 @@ class EmpresaSocio(Base):
     cargo: Mapped[str | None] = mapped_column(String(100))
     dependentes_irrf: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # v0.17.2: regra da data de pagamento (services.datas_pagamento): ultimo_dia | quinto_dia_util
-    pagamento_pro_labore: Mapped[str] = mapped_column(String(20), default="ultimo_dia")
-    pagamento_lucros: Mapped[str] = mapped_column(String(20), default="ultimo_dia")
+    pagamento_pro_labore: Mapped[str | None] = mapped_column(String(20), default="ultimo_dia")
+    pagamento_lucros: Mapped[str | None] = mapped_column(String(20), default="ultimo_dia")
 
 
 class EsocialRubrica(Base):
