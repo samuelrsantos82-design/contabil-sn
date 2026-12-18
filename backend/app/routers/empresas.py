@@ -661,6 +661,9 @@ class Receita(BaseModel):
     competencia: str  # AAAA-MM
     receita: Decimal | None = None  # vazio = usa as notas / apuração do sistema
     folha: Decimal | None = None    # vazio = não informada
+    # v0.17.4: partes da folha do Fator R. Informadas, a folha passa a ser pró-labore + CPP.
+    pro_labore: Decimal | None = None
+    cpp: Decimal | None = None
 
 
 def _meses_ate(fim: date, n: int) -> list[date]:
@@ -731,6 +734,24 @@ def gravar_historico(db: Session, eid: int, comp: date, campos: dict, origem_fol
             r.folha_atualizada_em = datetime.now(timezone.utc)
         r.tem_folha = campos["folha"] is not None
         r.folha = novo
+        if "pro_labore" not in campos and "cpp" not in campos:
+            r.pro_labore = r.cpp = None  # folha informada só no total (Receitas anteriores, planilha, SERPRO)
+    if "pro_labore" in campos or "cpp" in campos:
+        # v0.17.4: pró-labore e CPP compõem a folha do Fator R
+        if r.pro_labore is None and r.cpp is None and r.tem_folha and "pro_labore" not in campos:
+            r.pro_labore = r.folha  # mês antigo, só com a folha total: ela conta como pró-labore
+        r.pro_labore = campos.get("pro_labore", r.pro_labore)
+        r.cpp = campos.get("cpp", r.cpp)
+        if r.pro_labore is None and r.cpp is None:
+            novo_folha = None
+        else:
+            novo_folha = (r.pro_labore or Decimal(0)) + (r.cpp or Decimal(0))
+        if novo_folha is None or not r.tem_folha or r.folha != novo_folha:
+            from datetime import datetime, timezone
+            r.folha_origem = origem_folha if novo_folha is not None else None
+            r.folha_atualizada_em = datetime.now(timezone.utc)
+        r.tem_folha = novo_folha is not None
+        r.folha = novo_folha or Decimal(0)
     if not r.tem_receita and not r.tem_folha:
         db.delete(r) if r.id else db.expunge(r)
 
@@ -740,7 +761,7 @@ def salvar_historico(eid: int, itens: list[Receita], db: Session = Depends(get_d
     _empresa(db, eid)
     for it in itens:
         comp = date.fromisoformat(it.competencia + "-01")
-        gravar_historico(db, eid, comp, {k: getattr(it, k) for k in it.model_fields_set if k in ("receita", "folha")})
+        gravar_historico(db, eid, comp, {k: getattr(it, k) for k in it.model_fields_set if k in ("receita", "folha", "pro_labore", "cpp")})
     db.commit()
     return listar_historico(eid, db)
 

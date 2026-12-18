@@ -59,10 +59,24 @@ def meses_rbt12(db: Session, e: Empresa, comp: date, notas=None, hist=None) -> l
             "mes": m,
             "receita": h.receita if informado else soma_notas,  # valor informado prevalece
             "folha": h.folha if h and h.tem_folha else None,  # None = folha não informada
+            "pro_labore": _parte(h, "pro_labore"), "cpp": _parte(h, "cpp"),
             "origem": "informado" if informado else ("notas" if do_mes else "sem dados"),
             "notas": len(do_mes),
         })
     return linhas
+
+
+def _txt(v) -> str | None:
+    return None if v is None else str(v)
+
+
+def _parte(h, campo: str):
+    """v0.17.4: pró-labore ou CPP do mês. Mês antigo, só com a folha total: a folha conta como pró-labore."""
+    if not h or not h.tem_folha:
+        return None
+    if h.pro_labore is None and h.cpp is None:
+        return h.folha if campo == "pro_labore" else None
+    return getattr(h, campo)
 
 
 def folhas_13(db: Session, e: Empresa, comp: date) -> dict[date, D | None]:
@@ -158,8 +172,11 @@ def previa(eid: int, comp: str, db: Session = Depends(get_db)):
     meses_l = meses_rbt12(db, e, mes)
     meses = [{"competencia": x["mes"].strftime("%Y-%m"), "receita": str(x["receita"]),
               "folha": None if x["folha"] is None else str(x["folha"]),
+              "pro_labore": None if x["pro_labore"] is None else str(x["pro_labore"]),
+              "cpp": None if x["cpp"] is None else str(x["cpp"]),
               "origem": x["origem"], "notas": x["notas"]} for x in meses_l]
     fpa = folhas_13(db, e, mes)[mes]
+    h_pa = db.scalar(select(ReceitaHistorica).where(ReceitaHistorica.empresa_id == eid, ReceitaHistorica.competencia == mes))
     calculo = res.como_dict()
     if salva and salva.fechada:
         # Apuração fechada: mostra os valores congelados no fechamento
@@ -170,7 +187,10 @@ def previa(eid: int, comp: str, db: Session = Depends(get_db)):
     canceladas = [n for n in notas if n.cancelada]
     retido = sum((n.valor_servico for n in notas if not n.cancelada and n.iss_retido), D(0))
     return {"calculo": calculo, "quantidade_notas": qtd, "folha12": str(folha12), "salva": _publica(salva),
-            "meses": meses, "folha_pa": None if fpa is None else str(fpa), "exige_folha": exige_folha(e, calculo),
+            "meses": meses, "folha_pa": None if fpa is None else str(fpa),
+            "pro_labore_pa": _txt(_parte(h_pa, "pro_labore")), "cpp_pa": _txt(_parte(h_pa, "cpp")),
+            "folha_origem_pa": h_pa.folha_origem if h_pa and h_pa.tem_folha else None,
+            "folha_atualizada_pa": h_pa.folha_atualizada_em if h_pa and h_pa.tem_folha else None, "exige_folha": exige_folha(e, calculo),
             "rba": str(rba),
             "receitas": {"servicos": str(receita), "iss_retido": str(retido),
                          "sem_retencao": str(receita - retido),
@@ -199,6 +219,51 @@ def limpar_erro(a: Apuracao | None, etapa: str):
     if a is not None and a.erro_etapa and (a.erro_etapa not in ETAPAS
                                            or ETAPAS.index(a.erro_etapa) <= ETAPAS.index(etapa)):
         a.erro_etapa = a.erro_msg = a.erro_em = None
+
+
+@router.post("/{comp}/importar-folha")
+def importar_folha(eid: int, comp: str, db: Session = Depends(get_db)):
+    """v0.17.4 (botão Importar dados): atualiza só o mês da apuração na tabela do RBT12.
+    Pró-labore: soma do Cálculo Folha da competência, só dos sócios com o S-1200 aceito no e-Social.
+    CPP: a CPP calculada dentro do DAS da competência (apuração salva ou, sem ela, a prévia).
+    A folha do Fator R do mês passa a ser pró-labore + CPP. Meses anteriores não são alterados."""
+    from ..models import EsocialEvento, ProLabore
+    from .empresas import gravar_historico
+    from .trabalhista import ACEITOS
+    e = _empresa(db, eid)
+    mes = _mes(comp)
+    campos, avisos = {}, []
+
+    pls = list(db.scalars(select(ProLabore).where(ProLabore.empresa_id == eid, ProLabore.competencia == mes)))
+    socios_pl = [s for s in e.socios if s.tem_pro_labore]
+    aceitos, pendentes = [], []
+    for p in pls:
+        ref = f"{p.cpf}/{mes:%Y-%m}"[:60]
+        ok = db.scalar(select(EsocialEvento.id).where(EsocialEvento.empresa_id == eid, EsocialEvento.tipo == "S-1200",
+                                                      EsocialEvento.referencia == ref, EsocialEvento.situacao.in_(ACEITOS)).limit(1))
+        (aceitos if ok else pendentes).append(p)
+    if pendentes:
+        avisos.append("S-1200 ainda não aceito no e-Social: " + ", ".join(p.nome for p in pendentes)
+                      + ". O pró-labore desses sócios não entrou.")
+    if aceitos:
+        campos["pro_labore"] = sum((p.valor for p in aceitos), D(0))
+    elif not pls and not socios_pl:
+        campos["pro_labore"] = D(0)  # empresa sem sócios com pró-labore: não houve pró-labore no mês
+    elif not pls:
+        avisos.append("O pró-labore do mês ainda não foi calculado no Cálculo Folha.")
+
+    salva = _salva(db, eid, mes)
+    if salva:
+        calculo, fonte_cpp = json.loads(salva.detalhes_json), "apuração salva"
+    else:
+        calculo, fonte_cpp = dados_apuracao(db, e, mes)[0].como_dict(), "prévia da apuração"
+    cpp = sum((D(str(p.get("tributos", {}).get("CPP") or 0)) for p in calculo.get("parcelas", [])), D(0))
+    campos["cpp"] = cpp.quantize(D("0.01"))
+
+    gravar_historico(db, eid, mes, campos, origem_folha="esocial")
+    db.commit()
+    return {"competencia": comp, "pro_labore": _txt(campos.get("pro_labore")), "cpp": str(campos["cpp"]),
+            "fonte_cpp": fonte_cpp, "socios_aceitos": len(aceitos), "avisos": avisos}
 
 
 @router.post("/{comp}/fechar")
