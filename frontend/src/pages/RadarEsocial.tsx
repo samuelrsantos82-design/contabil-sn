@@ -5,6 +5,7 @@ import { useApp, useCompetencia } from "../contexto";
 import { Triangulo } from "../components/Triangulo";
 import { Botao, Cabecalho, CabecalhoOrdenavel, Cartao, Modal, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
 import FolhaEsocial from "../components/FolhaEsocial";
+import { SeletorEmpresas } from "../components/FiltroEmpresas";
 
 type Ocorrencia = { codigo: string; descricao: string; tipo: string; localizacao: string };
 type Evento = {
@@ -46,7 +47,9 @@ const MSG_SEM_DCTFWEB = "Antes de 10/2021 o e-Social não aceita pedir a transmi
 const fmtDia = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
 
 export default function RadarEsocial() {
-  const { naSelecao } = useApp();
+  const { todasEmpresas } = useApp();
+  // filtro de empresas da própria tela (Todas por padrão), vale nas duas abas
+  const [filtroEmp, setFiltroEmp] = useState<number[] | null>(null);
   const avisar = useAviso();
   const [comp] = useCompetencia();
   const [aba, setAba] = useState<"radar" | "folha">("radar");
@@ -75,17 +78,17 @@ export default function RadarEsocial() {
     const raz = fRazao.trim().toLowerCase();
     const cnpj = fCnpj.replace(/\D/g, "");
     const lista = (dados?.empresas ?? [])
-      .filter((l) => naSelecao(l.empresa_id))
+      .filter((l) => !filtroEmp || filtroEmp.includes(l.empresa_id))
       .filter((l) => !cod || (l.codigo ?? "").toLowerCase().includes(cod))
       .filter((l) => !raz || l.razao_social.toLowerCase().includes(raz))
       .filter((l) => !cnpj || l.cnpj.includes(cnpj));
     lista.sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
     if (!ordem.crescente) lista.reverse();
     return lista;
-  }, [dados, fCodigo, fRazao, fCnpj, ordem, naSelecao]);
+  }, [dados, fCodigo, fRazao, fCnpj, ordem, filtroEmp]);
 
   const paginas = Math.max(1, Math.ceil(filtradas.length / porPagina));
-  useEffect(() => { setPagina(1); }, [fCodigo, fRazao, fCnpj, ordem, porPagina, comp]);
+  useEffect(() => { setPagina(1); }, [fCodigo, fRazao, fCnpj, ordem, porPagina, comp, filtroEmp]);
   useEffect(() => { if (pagina > paginas) setPagina(paginas); }, [pagina, paginas]);
   const visiveis = filtradas.slice((pagina - 1) * porPagina, pagina * porPagina);
 
@@ -140,9 +143,10 @@ export default function RadarEsocial() {
         ))}
       </div>
 
-      {aba === "folha" ? <FolhaEsocial /> : (
+      {aba === "folha" ? <FolhaEsocial filtro={filtroEmp} seletor={<SeletorEmpresas valor={filtroEmp} onMudar={setFiltroEmp} empresas={todasEmpresas} compacto />} /> : (
         <Cartao semPadding>
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
+            <SeletorEmpresas valor={filtroEmp} onMudar={setFiltroEmp} empresas={todasEmpresas} compacto />
             <span className="text-sm text-slate-600">Competência <b className="capitalize text-slate-800">{fmtComp(comp)}</b> <span className="text-xs text-slate-400">(troque no alto da tela)</span></span>
             <label className="flex items-center gap-2 text-sm text-slate-600">
               Mostrar

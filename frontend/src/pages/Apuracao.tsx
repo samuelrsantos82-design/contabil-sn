@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, BadgeCheck, Calculator, CheckCircle2, CircleAlert, CircleCheck, CircleX, FileDown,
-  FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, LockOpen, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet, Zap,
+  FileJson, FilePen, FileSpreadsheet, FileText, Layers, Lock, Printer, RefreshCw, Save, Search, Send, ShieldCheck, Wallet,
 } from "lucide-react";
 import { api, ApiError, baixar, brl, fmtCnpj, fmtComp, mesVizinho, pct } from "../api";
 import { useApp, useCompetencia } from "../contexto";
@@ -80,6 +80,7 @@ export default function Apuracao() {
   const salvar = () => acao("salvar", () => api.post(base), "Apuração calculada e salva");
   const fechar = () => acao("fechar", () => api.post(base + "/fechar"), "Apuração fechada: valores congelados");
   const reabrir = () => acao("reabrir", () => api.post(base + "/reabrir"), "Apuração reaberta");
+  const reabrirRecalcular = () => acao("salvar", async () => { await api.post(base + "/reabrir"); await api.post(base); }, "Apuração reaberta e recalculada: feche de novo para seguir");
   const ciencia = () => acao("ciencia", () => api.post(base + "/ciencia-quebra"), "Ciência da quebra de sequência registrada");
   const calcularSerpro = () => acao("serpro", () => api.post(base + "/serpro", { transmitir: false }), "Cálculo recebido do PGDAS-D");
   const baixarPdf = (b64: string) => {
@@ -149,20 +150,11 @@ export default function Apuracao() {
   const dasAba = somar((p) => Number(p.valor));
   const tributosAba = TRIBUTOS.map((t) => ({ t, v: somar((p) => Number(p.tributos[t] ?? 0)) })).filter((x) => x.v > 0);
 
-  const acoes: ItemMenu[] = transmitida ? [
-    { rotulo: "Transmitir/Gerar DAS", icone: <Send />, onClick: () => transmitirDas(), dica: s?.das_gerado_em ? "Já transmitida: baixa o DAS já gerado, sem emitir outro" : "Já transmitida: gera e baixa o DAS" },
-    { rotulo: "Retransmitir (retificar)", icone: <RefreshCw />, onClick: () => avisar("erro", "Para alterar uma declaração transmitida, faça a retificação no PGDAS-D."), dica: "A retificação é feita no portal do Simples", desativado: true },
-    { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
-  ] : [
-    { rotulo: "Calcular no PGDAS-D", icone: <ShieldCheck />, onClick: calcularSerpro, desativado: !s, dica: s ? "Confere no SERPRO sem transmitir" : "Salve a apuração antes" },
-    { rotulo: "Transmitir/Gerar DAS", icone: <Send />, onClick: () => setConfirmar("original"), desativado: !s || !!quebraPendente, dica: quebraPendente ? "Resolva a quebra de sequência antes" : !s ? "Salve a apuração antes" : "Transmite a declaração e já baixa o DAS" },
-    { rotulo: "Transmitir retificadora/Gerar DAS", icone: <FilePen />, onClick: () => setConfirmar("retificadora"), desativado: !s?.exige_retificadora || !!quebraPendente, dica: s?.exige_retificadora ? (quebraPendente ? "Resolva a quebra de sequência antes" : "O PGDAS-D já tem declaração desta competência") : "Ativa quando o PGDAS-D pedir a retificadora" },
-    { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
-  ];
   const outras: ItemMenu[] = [
     { rotulo: "Faturamento 12 M", icone: <FileText />, onClick: declaracaoFat, dica: `Declaração em PDF: ${fmtComp(mesVizinho(comp, -11))} a ${fmtComp(comp)}` },
     { rotulo: "Relatório de conferência", icone: <FileSpreadsheet />, onClick: conferencia, dica: "Excel com a tributação nota a nota" },
     { rotulo: "Imprimir relatório", icone: <Printer />, onClick: () => window.print(), dica: "Painel e auditoria em PDF" },
+    { rotulo: "Consultar declaração na Receita", icone: <Search />, onClick: consultarPgdas, separador: true, dica: "Valor do PGDAS-D para comparar com o sistema" },
     ...(s?.resposta_serpro ? [{ rotulo: "Declaração (resposta do PGDAS-D)", icone: <FileJson />, onClick: declaracao, dica: s.numero_declaracao ? `Nº ${s.numero_declaracao}` : "Dados devolvidos pelo SERPRO" }] : []),
   ];
 
@@ -170,14 +162,46 @@ export default function Apuracao() {
     <>
       <Cabecalho sobretitulo="Tributário" titulo="Apuração do Simples Nacional"
         subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
-        acoes={<>
-          {!fechada && <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={ocupado === "salvar"} onClick={salvar}>{s ? "Recalcular" : "Calcular e salvar"}</Botao>}
-          {!fechada
-            ? <Botao variante="secundario" icone={<Lock className="h-4 w-4" />} carregando={ocupado === "fechar"} onClick={fechar} title="Congela valores e notas desta competência">Fechar apuração</Botao>
-            : !transmitida && <Botao variante="secundario" icone={<LockOpen className="h-4 w-4" />} carregando={ocupado === "reabrir"} onClick={reabrir} title="Volta a recalcular com as notas atuais">Abrir apuração</Botao>}
-          <MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "declaracao"].includes(ocupado)} />
-          <MenuAcoes rotulo="Ações" variante="primario" icone={<Zap className="h-4 w-4" />} itens={acoes} carregando={["serpro", "transmitir", "das", "pgdas"].includes(ocupado)} />
-        </>} />
+        acoes={<MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "declaracao", "pgdas"].includes(ocupado)} />} />
+
+      {/* v0.17.7: esteira das etapas, na ordem. Cada card só libera quando a etapa obrigatória anterior foi feita. */}
+      <Esteira etapas={[
+        {
+          titulo: "Calcular e salvar", icone: <RefreshCw />, feito: !!s,
+          texto: transmitida ? "Declaração já transmitida: a apuração não muda mais" : !s ? "Calcula a prévia com as notas do mês e salva" : fechada ? `Salva em ${dataLocal(s.atualizado_em).toLocaleDateString("pt-BR")}. Para recalcular, a apuração é reaberta` : `Salva em ${dataLocal(s.atualizado_em).toLocaleDateString("pt-BR")}`,
+          botao: !s ? "Calcular e salvar" : fechada ? "Reabrir e recalcular" : "Recalcular",
+          liberado: !transmitida, motivo: "A declaração já foi transmitida",
+          carregando: ocupado === "salvar", onClick: fechada ? reabrirRecalcular : salvar, erro: erroDa("apurar"),
+        },
+        {
+          titulo: "Fechar apuração", icone: <Lock />, feito: fechada,
+          texto: fechada ? "Valores e notas congelados" : "Congela os valores e as notas desta competência",
+          botao: fechada ? "Fechada" : "Fechar apuração",
+          liberado: !!s && !fechada, motivo: fechada ? "" : "Antes: Calcular e salvar",
+          carregando: ocupado === "fechar", onClick: fechar, erro: erroDa("fechar"),
+        },
+        {
+          titulo: "Conferir no PGDAS-D", icone: <ShieldCheck />, feito: s?.situacao === "calculada_serpro" || transmitida, opcional: true,
+          texto: "Cálculo oficial no SERPRO, sem transmitir",
+          botao: "Calcular no PGDAS-D",
+          liberado: fechada && !transmitida, motivo: transmitida ? "" : "Antes: Fechar apuração",
+          carregando: ocupado === "serpro", onClick: calcularSerpro, erro: erroDa("serpro"),
+        },
+        {
+          titulo: "Transmitir declaração", icone: <Send />, feito: transmitida, alerta: !transmitida && fechada && !!quebraPendente,
+          texto: transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: resolva a quebra de sequência" : s?.exige_retificadora ? "O PGDAS-D já tem declaração: transmite a retificadora" : "Entrega oficial e já baixa o DAS",
+          botao: s?.exige_retificadora && !transmitida ? "Transmitir retificadora" : transmitida ? "Transmitida" : "Transmitir",
+          liberado: fechada && !transmitida && !quebraPendente, motivo: transmitida ? "" : !fechada ? "Antes: Fechar apuração" : "Resolva a quebra de sequência",
+          carregando: ocupado === "transmitir" && !transmitida, onClick: () => setConfirmar(s?.exige_retificadora ? "retificadora" : "original"), erro: erroDa("transmitir"),
+        },
+        {
+          titulo: "Gerar DAS", icone: <FileDown />, feito: !!s?.das_gerado_em,
+          texto: s?.das_gerado_em ? "Guia gerada: baixa de novo sem emitir outra" : "Gera e baixa a guia em PDF",
+          botao: s?.das_gerado_em ? "Baixar DAS" : "Gerar DAS",
+          liberado: transmitida, motivo: "Antes: Transmitir declaração",
+          carregando: ocupado === "transmitir" && transmitida, onClick: () => transmitirDas(), erro: erroDa("das"),
+        },
+      ]} />
 
       {s && (fechada || transmitida) && (
         <div className={`surgir mb-5 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 text-sm ${transmitida ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-marca-200 bg-marca-50 text-marca-800"}`}>
@@ -194,7 +218,7 @@ export default function Apuracao() {
       {s?.exige_retificadora && !transmitida && (
         <div className="surgir mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <FilePen className="h-5 w-5" />
-          <span>O PGDAS-D informou que esta competência <b>já tem declaração</b>. Para entregar, use <b>Ações &gt; Transmitir retificadora/Gerar DAS</b>.</span>
+          <span>O PGDAS-D informou que esta competência <b>já tem declaração</b>. Para entregar, use o card <b>Transmitir declaração</b>, que agora transmite a retificadora.</span>
           <button onClick={() => setConfirmar("retificadora")} disabled={!!quebraPendente} className="ml-auto font-medium underline-offset-2 hover:underline disabled:opacity-50">Transmitir retificadora</button>
         </div>
       )}
@@ -307,15 +331,6 @@ export default function Apuracao() {
 
           <div className="space-y-6">
             <PainelAuditoria itens={previa!.auditoria} onCiencia={ciencia} ocupado={ocupado} onConsultar={consultarPgdas} onIr={(d) => navegar(d === "/fator-r" ? `/fator-r?comp=${comp}` : d)} />
-            <Cartao titulo="Etapas da competência" icone={<CheckCircle2 />}>
-              <ol className="relative space-y-4 border-l-2 border-slate-100 pl-5">
-                <Passo feito={!!s} titulo="Apurar" texto={s ? `Salva em ${dataLocal(s.atualizado_em).toLocaleDateString("pt-BR")}` : "Calcule e salve a prévia"} erro={erroDa("apurar")} />
-                <Passo feito={fechada} titulo="Fechar" texto={fechada ? "Valores congelados" : "Congela notas e valores"} erro={erroDa("fechar")} />
-                <Passo feito={s?.situacao === "calculada_serpro" || transmitida} titulo="Conferir no PGDAS-D" texto="Cálculo oficial sem transmitir" erro={erroDa("serpro")} />
-                <Passo feito={transmitida} titulo="Transmitir" texto={transmitida ? `Declaração ${s?.numero_declaracao ?? "entregue"}` : quebraPendente ? "Bloqueado: quebra de sequência" : "Entrega oficial"} alerta={!transmitida && !!quebraPendente} erro={erroDa("transmitir")} />
-                <Passo feito={!!s?.das_gerado_em} titulo="Gerar DAS" texto={s?.das_gerado_em ? "Guia gerada" : "Baixar a guia em PDF"} erro={erroDa("das")} />
-              </ol>
-            </Cartao>
             <p className="px-1 text-xs text-slate-400">A prévia segue a LC 123/2006. O valor oficial é sempre o calculado pelo PGDAS-D.</p>
           </div>
         </div>
@@ -396,22 +411,52 @@ function dataLocal(d: string) {
 
 type ErroEtapa = { msg: string; em?: string | null } | null;
 
-function Passo({ feito, titulo, texto, alerta, erro }: { feito: boolean; titulo: string; texto: string; alerta?: boolean; erro?: ErroEtapa }) {
-  const vermelho = !!erro || alerta;
+type Etapa = {
+  titulo: string; icone: React.ReactElement; feito: boolean; texto: string; botao: string; liberado: boolean; motivo: string;
+  carregando: boolean; onClick: () => void; erro?: ErroEtapa; opcional?: boolean; alerta?: boolean;
+};
+
+/** v0.17.7: esteira de produção da apuração. Card cinza = bloqueado até a etapa obrigatória anterior. */
+function Esteira({ etapas }: { etapas: Etapa[] }) {
+  // a etapa "da vez" é a primeira obrigatória liberada e ainda não feita
+  const daVez = etapas.findIndex((e) => e.liberado && !e.feito && !e.opcional);
   return (
-    <li className="relative">
-      <span className={`absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white ${erro ? "bg-rose-500" : feito ? "bg-emerald-500" : vermelho ? "bg-rose-500" : "bg-slate-200"}`}>
-        {erro ? <CircleX className="h-3 w-3 text-white" /> : feito && <CheckCircle2 className="h-3 w-3 text-white" />}
-      </span>
-      <p className={`text-sm font-medium ${erro ? "text-rose-700" : feito ? "text-slate-800" : "text-slate-500"}`}>{titulo}</p>
-      <p className={`text-xs ${alerta ? "text-rose-600" : "text-slate-400"}`}>{texto}</p>
-      {erro && (
-        <div className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
-          <p className="font-semibold">Erro{erro.em ? ` em ${dataLocal(erro.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</p>
-          <p className="mt-0.5 whitespace-pre-line break-words leading-relaxed">{erro.msg}</p>
-        </div>
-      )}
-    </li>
+    <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      {etapas.map((e, i) => {
+        const estado = e.erro ? "erro" : e.feito ? "feito" : e.liberado ? (i === daVez ? "vez" : "livre") : "bloqueado";
+        const cor = {
+          erro: "border-rose-300 bg-rose-50",
+          feito: "border-emerald-200 bg-emerald-50/60",
+          vez: "border-marca-400 bg-white shadow-md ring-2 ring-marca-100",
+          livre: "border-slate-200 bg-white",
+          bloqueado: "border-slate-200 bg-slate-100 opacity-70",
+        }[estado];
+        return (
+          <div key={e.titulo} className={`relative flex flex-col rounded-2xl border p-4 transition ${cor}`}>
+            {i < etapas.length - 1 && <span className="absolute -right-3 top-1/2 z-10 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white text-slate-300 shadow-sm lg:flex">›</span>}
+            <div className="mb-2 flex items-center gap-2">
+              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${estado === "feito" ? "bg-emerald-500 text-white" : estado === "erro" ? "bg-rose-500 text-white" : estado === "bloqueado" ? "bg-slate-300 text-white" : "bg-marca-600 text-white"}`}>
+                {estado === "feito" ? <CheckCircle2 className="h-4 w-4" /> : estado === "erro" ? <CircleX className="h-4 w-4" /> : estado === "bloqueado" ? <Lock className="h-3.5 w-3.5" /> : i + 1}
+              </span>
+              <p className={`text-sm font-semibold leading-tight ${estado === "bloqueado" ? "text-slate-500" : "text-slate-800"}`}>{e.titulo}</p>
+              {e.opcional && <span className="ml-auto rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">opcional</span>}
+            </div>
+            <p className={`mb-3 flex-1 text-xs leading-relaxed ${e.alerta ? "text-rose-600" : "text-slate-500"}`}>{e.texto}</p>
+            {e.erro && (
+              <div className="mb-3 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-rose-800">
+                <p className="font-semibold">Erro{e.erro.em ? ` em ${dataLocal(e.erro.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}</p>
+                <p className="mt-0.5 line-clamp-4 whitespace-pre-line break-words" title={e.erro.msg}>{e.erro.msg}</p>
+              </div>
+            )}
+            <Botao variante={estado === "vez" ? "primario" : "secundario"} className="w-full justify-center" disabled={!e.liberado} carregando={e.carregando} onClick={e.onClick}
+              title={!e.liberado ? e.motivo : undefined}>
+              {e.botao}
+            </Botao>
+            {!e.liberado && e.motivo && <p className="mt-1.5 text-center text-[11px] text-slate-400">{e.motivo}</p>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

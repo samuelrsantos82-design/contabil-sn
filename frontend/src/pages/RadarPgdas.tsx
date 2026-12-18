@@ -4,6 +4,7 @@ import { ApiError, api, compararCodigo, fmtCnpj } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 import { Botao, Cabecalho, CabecalhoOrdenavel, Cartao, Modal, Ordem, Paginacao, Selo, useAviso, Vazio } from "../components/ui";
 import { Triangulo } from "../components/Triangulo";
+import { SeletorEmpresas } from "../components/FiltroEmpresas";
 
 type TipoDoc = "recibo" | "declaracao" | "extrato" | "das";
 type Mes = {
@@ -52,9 +53,11 @@ async function erroDe(r: Response) {
 }
 
 export default function RadarPgdas() {
-  const { naSelecao } = useApp();
+  const { todasEmpresas } = useApp();
   const avisar = useAviso();
   const [comp] = useCompetencia();
+  // filtro de empresas da própria tela (Todas por padrão)
+  const [filtroEmp, setFiltroEmp] = useState<number[] | null>(null);
   const [ano, setAno] = useState(Number(comp.slice(0, 4)));
   const [linhas, setLinhas] = useState<LinhaEmpresa[] | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -85,17 +88,17 @@ export default function RadarPgdas() {
     const raz = fRazao.trim().toLowerCase();
     const cnpj = fCnpj.replace(/\D/g, "");
     const lista = (linhas ?? [])
-      .filter((l) => naSelecao(l.empresa_id))
+      .filter((l) => !filtroEmp || filtroEmp.includes(l.empresa_id))
       .filter((l) => !cod || (l.codigo ?? "").toLowerCase().includes(cod))
       .filter((l) => !raz || l.razao_social.toLowerCase().includes(raz))
       .filter((l) => !cnpj || l.cnpj.includes(cnpj));
     lista.sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
     if (!ordem.crescente) lista.reverse();
     return lista;
-  }, [linhas, fCodigo, fRazao, fCnpj, ordem, naSelecao]);
+  }, [linhas, fCodigo, fRazao, fCnpj, ordem, filtroEmp]);
 
   const paginas = Math.max(1, Math.ceil(filtradas.length / porPagina));
-  useEffect(() => { setPagina(1); }, [fCodigo, fRazao, fCnpj, ordem, porPagina, ano]);
+  useEffect(() => { setPagina(1); }, [fCodigo, fRazao, fCnpj, ordem, porPagina, ano, filtroEmp]);
   useEffect(() => { if (pagina > paginas) setPagina(paginas); }, [pagina, paginas]);
   const visiveis = filtradas.slice((pagina - 1) * porPagina, pagina * porPagina);
 
@@ -137,6 +140,7 @@ export default function RadarPgdas() {
       <Cartao semPadding>
         {/* filtros: ano e "Mostrar" */}
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
+          <SeletorEmpresas valor={filtroEmp} onMudar={setFiltroEmp} empresas={todasEmpresas} compacto />
           <label className="flex items-center gap-2 text-sm text-slate-600">
             Ano
             <select className="input w-28!" value={ano} onChange={(e) => setAno(Number(e.target.value))}>
