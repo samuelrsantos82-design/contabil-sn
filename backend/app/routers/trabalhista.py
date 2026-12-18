@@ -933,7 +933,11 @@ def _situacao_fechamento(db: Session, e: Empresa, comp: date) -> dict:
         por_chave.setdefault((x.tipo, x.referencia), []).append(x)
     est = {t: [_estado_item(it, por_chave.get((it["tipo"], it["referencia"][:60]), []))
                for it in itens if it["tipo"] == t] for t in ("S-1200", "S-1210")}
-    s1000_ok = any(x.tipo == "S-1000" and x.situacao in ACEITOS for x in todos)
+    # v0.16.1: o S-1000 enviado por outro sistema conta como feito quando o empregador já tem eventos
+    # importados do e-Social (Importar XML ou Buscar no e-Social trazem S-1005/S-1010/S-1020 que só
+    # existem lá com o S-1000 aceito)
+    s1000_ok = any(x.tipo == "S-1000" and x.situacao in ACEITOS for x in todos) or \
+        any(x.situacao == "importado" for x in todos)
     fech = [x for x in por_chave.get(("S-1299", f"{comp:%Y-%m}"), []) if x.situacao in ("enviado", "aceito", "rejeitado")]
     ultimo = fech[-1] if fech else None
     socios_pl = [s for s in e.socios if s.tem_pro_labore]
@@ -958,7 +962,8 @@ def regra_fechamento(e: Empresa, comp: date, sit: dict, hoje: date | None = None
     if comp > date(hoje.year, hoje.month, 1):
         return "Competência futura: só dá para fechar a partir do próprio mês"
     if not sit["s1000_ok"]:
-        return "Empresa ainda sem o S-1000 aceito no e-Social (Eventos e-Social › Fase 1)"
+        return ("Empresa sem o S-1000 aceito no sistema. Envie na Fase 1 (Eventos e-Social) ou, se ele já foi "
+                "enviado por outro sistema, use Buscar no e-Social / Importar XML em Eventos e-Social")
     u = sit["ultimo"]
     if u is not None and u.situacao == "aceito":
         return "Competência já fechada no e-Social"

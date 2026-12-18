@@ -39,6 +39,9 @@ const ROTULO: Record<Status, [string, "slate" | "verde" | "amarelo" | "vermelho"
   aberto: ["Aberto", "slate"], sem: ["Sem evento", "slate"],
 };
 const fmtDH = (d?: string | null) => (d ? new Date(d.endsWith("Z") || d.includes("+") ? d : d + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
+// o e-Social só aceita transDCTFWeb no S-1299 a partir da competência 10/2021
+const aceitaDctfweb = (comp: string) => comp >= "2021-10";
+const MSG_SEM_DCTFWEB = "Antes de 10/2021 o e-Social não aceita pedir a transmissão da DCTFWeb no fechamento: o S-1299 vai sem ela.";
 const fmtDia = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
 
 export default function RadarEsocial() {
@@ -127,6 +130,7 @@ export default function RadarEsocial() {
             title={escolhidas.length ? "Consulta o retorno dos lotes enviados das empresas selecionadas" : "Consulta o retorno de todos os lotes aguardando processamento"}>
             Consultar retornos
           </Botao>
+          {!escolhidas.length && <span className="self-center text-xs text-slate-400">Marque as empresas para fechar</span>}
           <BotaoFechar escolhidas={escolhidas} fechaveis={fechaveis} comp={comp} aoFechar={fechar} />
         </>} />
 
@@ -286,7 +290,7 @@ function BotaoFechar({ escolhidas, fechaveis, comp, aoFechar }: { escolhidas: Li
     setAberto(false);
     setEnviando(true);
     try {
-      await aoFechar(fechaveis.map((l) => l.empresa_id), dctf);
+      await aoFechar(fechaveis.map((l) => l.empresa_id), dctf && aceitaDctfweb(comp));
     } catch (e) {
       avisar("erro", (e as Error).message);
     } finally {
@@ -303,6 +307,7 @@ function BotaoFechar({ escolhidas, fechaveis, comp, aoFechar }: { escolhidas: Li
       {aberto && (
         <div className="surgir absolute right-0 top-full z-40 mt-2 w-[26rem] overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl shadow-slate-900/10">
           <p className="px-3 pt-2 text-sm font-semibold text-slate-700">Fechamento S-1299 de <span className="capitalize">{fmtComp(comp)}</span></p>
+          {!aceitaDctfweb(comp) ? <p className="mx-3 my-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">{MSG_SEM_DCTFWEB}</p> : (
           <button onClick={() => setDctf((d) => !d)} className="mt-1 flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
             {dctf ? <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-marca-600" /> : <Square className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
             <span>
@@ -310,14 +315,14 @@ function BotaoFechar({ escolhidas, fechaveis, comp, aoFechar }: { escolhidas: Li
               <span className="block text-xs text-slate-500">Vai transDCTFWeb = S no fechamento: a Receita transmite a DCTFWeb assim que o e-Social aceitar. Desmarcado, a DCTFWeb fica em andamento para transmitir depois.</span>
               {mei > 0 && !dctf && <span className="mt-1 block text-xs text-amber-600">{mei} empresa(s) MEI vão com a transmissão mesmo assim (obrigatório no MEI).</span>}
             </span>
-          </button>
+          </button>)}
           <div className="mt-1 border-t border-slate-100 p-1.5">
             <p className="mb-2 px-1 text-xs text-slate-500">
               {fechaveis.length} de {escolhidas.length} empresa(s) prontas para fechar.
               {bloqueadas.length > 0 && <> Ficam de fora: {bloqueadas.slice(0, 3).map((l) => `${l.razao_social} (${l.motivo})`).join("; ")}{bloqueadas.length > 3 ? ` e mais ${bloqueadas.length - 3}` : ""}.</>}
             </p>
             <Botao className="w-full" disabled={!fechaveis.length} onClick={enviar} icone={<Lock className="h-4 w-4" />}>
-              Fechar {fechaveis.length} empresa(s){dctf ? " e transmitir a DCTFWeb" : ""}
+              Fechar {fechaveis.length} empresa(s){dctf && aceitaDctfweb(comp) ? " e transmitir a DCTFWeb" : ""}
             </Botao>
           </div>
         </div>
@@ -338,7 +343,7 @@ function JanelaCelula({ linha, coluna, comp, onFechar, aoFechar }: { linha: Linh
   const fechar = async () => {
     setEnviando(true);
     try {
-      const r = await aoFechar([linha.empresa_id], dctf);
+      const r = await aoFechar([linha.empresa_id], dctf && aceitaDctfweb(comp));
       if (r.resultados[0]?.ok) onFechar();
     } catch (e) {
       avisar("erro", (e as Error).message);
@@ -379,16 +384,16 @@ function JanelaCelula({ linha, coluna, comp, onFechar, aoFechar }: { linha: Linh
       )}
       {(coluna === "S-1299" || coluna === "DCTFWEB") && (
         <div className="rounded-xl bg-slate-50 p-3 text-sm">
-          {linha.pode_fechar ? (
-            <>
-              <p className="mb-2 text-slate-600">{linha.sem_movimento ? "Sem remuneração nem pagamento no mês: o fechamento vai sem movimento." : "Remuneração e pagamento aceitos: pode fechar."}</p>
-              <button onClick={() => setDctf((d) => !d)} className="mb-3 flex items-center gap-2 text-left text-slate-700">
-                {dctf || linha.dctfweb_obrigatoria ? <CheckSquare className="h-4 w-4 text-marca-600" /> : <Square className="h-4 w-4 text-slate-400" />}
-                Transmitir a DCTFWeb junto{linha.dctfweb_obrigatoria && <span className="text-xs text-slate-500">(obrigatório no MEI)</span>}
-              </button>
-              <Botao icone={<Lock className="h-4 w-4" />} carregando={enviando} onClick={fechar}>Fechar {fmtComp(comp)}</Botao>
-            </>
-          ) : <p className="text-slate-600"><b>Fechamento:</b> {linha.motivo}</p>}
+          {linha.pode_fechar
+            ? <p className="mb-2 text-slate-600">{linha.sem_movimento ? "Sem remuneração nem pagamento no mês: o fechamento vai sem movimento." : "Remuneração e pagamento aceitos: pode fechar."}</p>
+            : <p className="mb-2 text-rose-700"><b>Ainda não dá para fechar:</b> {linha.motivo}</p>}
+          {aceitaDctfweb(comp) ? (
+            <button disabled={!linha.pode_fechar} onClick={() => setDctf((d) => !d)} className="mb-3 flex items-center gap-2 text-left text-slate-700 disabled:opacity-50">
+              {dctf || linha.dctfweb_obrigatoria ? <CheckSquare className="h-4 w-4 text-marca-600" /> : <Square className="h-4 w-4 text-slate-400" />}
+              Transmitir a DCTFWeb junto{linha.dctfweb_obrigatoria && <span className="text-xs text-slate-500">(obrigatório no MEI)</span>}
+            </button>
+          ) : <p className="mb-3 text-xs text-amber-700">{MSG_SEM_DCTFWEB}</p>}
+          <Botao icone={<Lock className="h-4 w-4" />} carregando={enviando} disabled={!linha.pode_fechar} onClick={fechar}>Fechar {fmtComp(comp)}</Botao>
         </div>
       )}
     </Modal>
