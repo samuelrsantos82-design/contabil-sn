@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
+import { FiltroEmpresasMenu } from "./FiltroEmpresas";
 import { CompetenciaMenu, CompetenciaTopo, TELAS_COMPETENCIA_TOPO, telaComCompetencia } from "./Competencia";
 import { useApp, useCompetencia } from "../contexto";
 
@@ -14,7 +15,7 @@ type Item = { para: string; rotulo: string; icone: typeof Bell; grupo: string; d
 const iniciais = (nome?: string) => (nome ?? "").replace(/\b(LTDA|ME|EPP|S\/?A|S\/S|EIRELI)\b/gi, "").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 export default function Layout() {
-  const { usuario, setUsuario, empresas, empresa, todas, setEmpresaId, competencia, setCompTela, setCompFiltro, empresaForaDaComp, todasEmpresas } = useApp();
+  const { usuario, setUsuario, empresas, empresasSel, filtroEmpresas, empresa, todas, setEmpresaId, competencia, setCompTela, setCompFiltro, empresaForaDaComp, todasEmpresas } = useApp();
   const [versao, setVersao] = useState("");
   const [atualizacao, setAtualizacao] = useState<Atualizacao | null>(null);
   const [alertas, setAlertas] = useState<ResumoAlertas | null>(null);
@@ -118,6 +119,7 @@ export default function Layout() {
             <kbd className="ml-auto rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[10px] text-marca-200">Ctrl K</kbd>
           </button>
         )}
+        <FiltroEmpresasMenu recolhido={recolhido} onExpandir={alternarMenu} />
         <CompetenciaMenu recolhido={recolhido} onExpandir={alternarMenu} />
 
         <nav className={`relative flex-1 overflow-y-auto pb-4 ${recolhido ? "px-2" : "px-3"}`}>
@@ -198,7 +200,7 @@ export default function Layout() {
               {totalAlertas > 0 && <span className={`absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ring-2 ring-white ${altas ? "bg-rose-500" : "bg-amber-500"}`}>{totalAlertas > 99 ? "99+" : totalAlertas}</span>}
             </NavLink>
             {competenciaNoTopo && <CompetenciaTopo />}
-            <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} onEscolher={setEmpresaId} nenhumaCadastrada={todasEmpresas.length === 0} />
+            <SeletorEmpresa empresas={empresas} empresa={empresa} todas={todas} algumas={filtroEmpresas && filtroEmpresas.length > 1 ? empresasSel.length : 0} onEscolher={setEmpresaId} nenhumaCadastrada={todasEmpresas.length === 0} />
           </div>
         </header>
         <main className="mx-auto max-w-[1400px] px-8 py-8 print:max-w-none print:p-0">
@@ -224,7 +226,7 @@ export default function Layout() {
 }
 
 /** Seletor de empresa com busca por código, nome ou CNPJ. */
-function SeletorEmpresa({ empresas, empresa, todas, onEscolher, nenhumaCadastrada }: { empresas: Empresa[]; empresa?: Empresa; todas: boolean; onEscolher: (id: number) => void; nenhumaCadastrada: boolean }) {
+function SeletorEmpresa({ empresas, empresa, todas, algumas, onEscolher, nenhumaCadastrada }: { empresas: Empresa[]; empresa?: Empresa; todas: boolean; algumas: number; onEscolher: (id: number) => void; nenhumaCadastrada: boolean }) {
   const [aberto, setAberto] = useState(false);
   const [termo, setTermo] = useState("");
   const caixa = useRef<HTMLDivElement>(null);
@@ -246,9 +248,9 @@ function SeletorEmpresa({ empresas, empresa, todas, onEscolher, nenhumaCadastrad
         </span>
         <span className="min-w-0">
           <span className="block max-w-72 truncate font-medium leading-tight text-slate-800">
-            {todas ? `Todas as empresas` : empresa ? `${empresa.codigo ? empresa.codigo + " · " : ""}${empresa.razao_social}` : nenhumaCadastrada ? "Nenhuma empresa cadastrada" : empresas.length ? "Escolha uma empresa" : "Nenhuma empresa nesta competência"}
+            {algumas ? `${algumas} empresas selecionadas` : todas ? `Todas as empresas` : empresa ? `${empresa.codigo ? empresa.codigo + " · " : ""}${empresa.razao_social}` : nenhumaCadastrada ? "Nenhuma empresa cadastrada" : empresas.length ? "Escolha uma empresa" : "Nenhuma empresa nesta competência"}
           </span>
-          <span className="block text-[11px] leading-tight text-slate-400">{todas ? `${empresas.length} empresa(s) ativas` : fmtCnpj(empresa?.cnpj)}</span>
+          <span className="block text-[11px] leading-tight text-slate-400">{algumas ? "filtro do menu lateral" : todas ? `${empresas.length} empresa(s) ativas` : fmtCnpj(empresa?.cnpj)}</span>
         </span>
         <ChevronDown className="ml-1 h-4 w-4 shrink-0 text-slate-400" />
       </button>
@@ -262,7 +264,7 @@ function SeletorEmpresa({ empresas, empresa, todas, onEscolher, nenhumaCadastrad
           </div>
           <div className="max-h-80 overflow-y-auto p-1.5">
             {!termo && empresas.length > 0 && (
-              <OpcaoEmpresa ativa={todas} onClick={() => escolher(0)} sigla={<Building2 className="h-3.5 w-3.5" />} titulo="Todas as empresas" sub={`${empresas.length} empresa(s)`} />
+              <OpcaoEmpresa ativa={todas && !algumas} onClick={() => escolher(0)} sigla={<Building2 className="h-3.5 w-3.5" />} titulo="Todas as empresas" sub={`${empresas.length} empresa(s)`} />
             )}
             {lista.map((e) => (
               <OpcaoEmpresa key={e.id} ativa={!todas && empresa?.id === e.id} onClick={() => escolher(e.id)} sigla={iniciais(e.razao_social)}

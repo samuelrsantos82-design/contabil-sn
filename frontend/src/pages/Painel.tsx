@@ -36,7 +36,7 @@ const CORES: Record<string, { barra: string; ponto: string }> = {
 };
 
 export default function Painel() {
-  const { setEmpresaId, usuario, empresa, todas } = useApp();
+  const { setEmpresaId, usuario, empresa, todas, naSelecao } = useApp();
   const [filtroStatus, setFiltroStatus] = useState<StatusId | null>(null);
   const navegar = useNavigate();
   const [comp, setComp] = useCompetencia();
@@ -47,7 +47,6 @@ export default function Painel() {
   const [ordem, setOrdem] = useState<{ campo: "codigo" | "razao"; crescente: boolean }>({ campo: "codigo", crescente: true });
 
   // Ao entrar no Painel o filtro do topo começa em "Todas as empresas"
-  useEffect(() => { setEmpresaId(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [alertas, setAlertas] = useState<ResumoAlertas | null>(null);
   useEffect(() => { if (comp) api.get<Esteira>(`/api/esteira?competencia=${comp}`).then(setDados); }, [comp]);
   useEffect(() => { if (comp) api.get<ResumoAlertas>(`/api/analise/alertas?competencia=${comp}`).then(setAlertas).catch(() => {}); }, [comp]);
@@ -58,13 +57,13 @@ export default function Painel() {
     const termo = buscaRazao.trim().toLowerCase();
     const dig = termo.replace(/\D/g, "");
     const lista = (dados?.cartoes ?? [])
-      .filter((c) => todas || !empresa || c.empresa_id === empresa.id)
+      .filter((c) => naSelecao(c.empresa_id))
       .filter((c) => !cod || (c.codigo ?? "").toLowerCase().includes(cod))
       .filter((c) => !termo || c.razao_social.toLowerCase().includes(termo) || (dig.length >= 3 && !/[a-zà-ú]/.test(termo) && c.cnpj.includes(dig)))
       .sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
     if (!ordem.crescente) lista.reverse();
     return lista;
-  }, [dados, buscaCodigo, buscaRazao, ordem, todas, empresa]);
+  }, [dados, buscaCodigo, buscaRazao, ordem, todas, empresa, naSelecao]);
   const filtrados = useMemo(() => base.filter((c) => !filtroStatus || Object.values(c.status).some((s) => s.status === filtroStatus)), [base, filtroStatus]);
   const contagem = useMemo(() => {
     const n: Record<StatusId, number> = { aguardando: 0, execucao: 0, erro: 0, concluido: 0 };

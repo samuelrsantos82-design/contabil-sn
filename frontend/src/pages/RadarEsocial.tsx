@@ -45,9 +45,7 @@ const MSG_SEM_DCTFWEB = "Antes de 10/2021 o e-Social não aceita pedir a transmi
 const fmtDia = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
 
 export default function RadarEsocial() {
-  const { empresa, todas, setEmpresaId } = useApp();
-  // como no Radar PGDAS, começa com "Todas as empresas" no filtro do topo
-  useEffect(() => { setEmpresaId(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { naSelecao } = useApp();
   const avisar = useAviso();
   const [comp] = useCompetencia();
   const [aba, setAba] = useState<"radar" | "folha">("radar");
@@ -76,14 +74,14 @@ export default function RadarEsocial() {
     const raz = fRazao.trim().toLowerCase();
     const cnpj = fCnpj.replace(/\D/g, "");
     const lista = (dados?.empresas ?? [])
-      .filter((l) => todas || !empresa || l.empresa_id === empresa.id)
+      .filter((l) => naSelecao(l.empresa_id))
       .filter((l) => !cod || (l.codigo ?? "").toLowerCase().includes(cod))
       .filter((l) => !raz || l.razao_social.toLowerCase().includes(raz))
       .filter((l) => !cnpj || l.cnpj.includes(cnpj));
     lista.sort(ordem.campo === "codigo" ? compararCodigo : (a, b) => a.razao_social.localeCompare(b.razao_social, "pt-BR"));
     if (!ordem.crescente) lista.reverse();
     return lista;
-  }, [dados, fCodigo, fRazao, fCnpj, ordem, todas, empresa]);
+  }, [dados, fCodigo, fRazao, fCnpj, ordem, naSelecao]);
 
   const paginas = Math.max(1, Math.ceil(filtradas.length / porPagina));
   useEffect(() => { setPagina(1); }, [fCodigo, fRazao, fCnpj, ordem, porPagina, comp]);

@@ -6,7 +6,7 @@ Eventos:
 - S-1005 Estabelecimentos                    (cadastro da empresa, aba e-Social)
 - S-1010 Tabela de rubricas                  (Trabalhista > Rubricas)
 - S-1020 Lotações tributárias                (Trabalhista > Lotação Tributária)
-- S-2300 TSVE - início (sócio com pró-labore) (Quadro Societário)
+- S-2300 TSVE - início (sócio com pró-labore) (Trabalhista > Cadastro Pró-labore)
 - S-1200 Remuneração (pró-labore do mês)     (Trabalhista > Cálculo Folha)
 - S-1210 Pagamentos                          (Trabalhista > Cálculo Folha)
 - S-1299 Fechamento dos eventos periódicos
@@ -14,6 +14,7 @@ Eventos:
 Cada função devolve o XML sem assinatura, ou levanta Pendencias com o que falta
 preencher. A assinatura (XMLDSig) usa services.esocial.assinar.
 """
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -293,10 +294,15 @@ def s2300(e: Empresa, s: EmpresaSocio, amb: int, seq: int = 1) -> Evento:
     x.sub(info, "cadIni", cad_ini)
     x.sub(info, "matricula", s.esocial_matricula, opcional=True)
     x.campos(info, ("codCateg", s.esocial_categoria or "723"), ("dtInicio", s.esocial_inicio.isoformat()), opcional=False)
-    if s.cargo or s.cbo:
-        comp = x.sub(info, "infoComplementares")
-        cf = x.sub(comp, "cargoFuncao")
-        x.campos(cf, ("nmCargo", s.cargo), ("CBOCargo", s.cbo))
+    # cargoFuncao é obrigatório para 721/722/723 (nmCargo); localTrabGeral (estabelecimento onde o sócio exerce as
+    # atividades) é obrigatório para essas categorias com início a partir de 22/01/2024 (S-1.3) e facultativo antes
+    comp = x.sub(info, "infoComplementares")
+    cf = x.sub(comp, "cargoFuncao")
+    cat = s.esocial_categoria or "723"
+    x.campos(cf, ("nmCargo", ((s.cargo or "").strip() or ("Sócio administrador" if cat == "723" else "Diretor"))[:100]),
+             ("CBOCargo", s.cbo))
+    local = x.sub(comp, "localTrabGeral")
+    x.campos(local, ("tpInsc", "1"), ("nrInsc", re.sub(r"\D", "", e.cnpj)), opcional=False)
     return Evento("S-2300", s.cpf, f"Início TSVE - {s.nome}", None, ide, x.bytes())
 
 
