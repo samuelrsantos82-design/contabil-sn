@@ -255,7 +255,7 @@ def _titulo(ws, colunas, larguras):
         ws.column_dimensions[get_column_letter(i)].width = larguras.get(i, 16)
 
 
-def conferencia_apuracao(empresa, comp, calculo: dict, notas: list, auditoria: list, rba: str, anexo_base: str) -> bytes:
+def conferencia_apuracao(empresa, comp, calculo: dict, notas: list, auditoria: list, rba: str, anexo_base) -> bytes:
     """Planilha com o resumo da apuração, a tributação nota a nota, as notas fora do
     cálculo e o painel de auditoria."""
     from decimal import Decimal as D
@@ -299,7 +299,7 @@ def conferencia_apuracao(empresa, comp, calculo: dict, notas: list, auditoria: l
     for n in notas:
         if n.cancelada:
             continue
-        anexo = n.anexo or anexo_base
+        anexo = anexo_base(n) if callable(anexo_base) else (n.anexo or anexo_base)
         p = parcelas.get((anexo, bool(n.iss_retido)))
         prop = (n.valor_servico / D(p["receita"])) if p and D(p["receita"]) else D(0)
         trib = [(D(str(p["tributos"].get(t, 0))) * prop).quantize(D("0.01")) if p else D(0) for t in TRIBUTOS]

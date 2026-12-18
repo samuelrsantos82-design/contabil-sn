@@ -37,7 +37,7 @@ export type Usuario = { id: number; nome: string; email: string; admin: boolean;
 export type Certificado = { id: number; descricao: string; titular: string; documento: string; validade: string };
 export type CnaeEmpresa = { codigo: string; formatado: string; descricao?: string | null; principal: boolean; situacao: string | null; anexo: string | null; fator_r: boolean };
 export type Empresa = {
-  id: number; codigo?: string | null; cnpj: string; anexo_manual: boolean; cnaes?: CnaeEmpresa[]; dados_cnpj_em?: string | null; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
+  id: number; codigo?: string | null; cnpj: string; anexo_manual: boolean; tributacao_anexo?: "padrao" | "servico"; cnaes?: CnaeEmpresa[]; dados_cnpj_em?: string | null; razao_social: string; nome_fantasia?: string; municipio?: string; uf?: string;
   data_abertura?: string; anexo_padrao: string; fator_r: boolean; certificado_id?: number | null;
   ultimo_nsu: number; ultima_importacao?: string; ativa: boolean; total_notas?: number; rbt12_meses?: number;
   certificado?: { titular: string; validade: string };
@@ -59,6 +59,8 @@ export type Nota = {
   competencia?: string; prestador_doc?: string; prestador_nome?: string; tomador_doc?: string; tomador_nome?: string;
   codigo_servico?: string; descricao_servico?: string; valor_servico: string; valor_iss: string; iss_retido: boolean;
   valor_liquido: string; cancelada: boolean; anexo?: string | null; manual?: boolean;
+  // v0.18.0: anexo que a nota segue pela regra da empresa
+  anexo_exibe?: string; anexo_origem?: "nota" | "servico" | "servico_sem_anexo" | "servico_sem_cadastro" | "padrao"; anexo_regra?: "padrao" | "servico";
   empresa_id?: number; empresa_nome?: string;
 };
 

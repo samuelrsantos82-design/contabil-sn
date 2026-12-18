@@ -133,6 +133,7 @@ class ResultadoApuracao:
     valor_das: Decimal
     parcelas: list = field(default_factory=list)
     avisos: list = field(default_factory=list)
+    fator_r: bool = False  # v0.18.0: alguma receita foi ao III/V pelo Fator R de um serviço
 
     def como_dict(self):
         def conv(o):

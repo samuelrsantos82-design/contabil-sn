@@ -31,7 +31,7 @@ const pendentes = (s: SocioForm) => OBRIGATORIOS.filter(([c]) => !s[c].trim()).m
 const pendentesEsocial = (s: SocioForm) => (s.tem_pro_labore ? OBRIGATORIOS_ESOCIAL.filter(([c]) => !s[c].trim()).map(([, r]) => r) : []);
 type Form = {
   codigo: string; cnpj: string; razao_social: string; nome_fantasia: string; municipio: string; uf: string;
-  data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; ativa: boolean;
+  data_abertura: string; anexo_padrao: string; fator_r: boolean; anexo_manual: boolean; tributacao_anexo: "padrao" | "servico"; ativa: boolean;
   cnaes: CnaeEmpresa[] | null;
   logradouro: string; numero: string; complemento: string; bairro: string; cep: string; contador_id: number | null;
   telefone: string; email: string; natureza_juridica: string; competencia_inicio: string;
@@ -83,7 +83,7 @@ function formDe(e?: Empresa): Form {
   return {
     codigo: e?.codigo ?? "", cnpj: e ? fmtCnpj(e.cnpj) : "", razao_social: e?.razao_social ?? "", nome_fantasia: e?.nome_fantasia ?? "",
     municipio: e?.municipio ?? "", uf: e?.uf ?? "", data_abertura: e?.data_abertura ?? "", anexo_padrao: e?.anexo_padrao ?? "III",
-    fator_r: e?.fator_r ?? false, anexo_manual: e?.anexo_manual ?? false, ativa: e?.ativa ?? true, cnaes: null,
+    fator_r: e?.fator_r ?? false, anexo_manual: e?.anexo_manual ?? false, tributacao_anexo: e?.tributacao_anexo === "servico" ? "servico" : "padrao", ativa: e?.ativa ?? true, cnaes: null,
     logradouro: e?.logradouro ?? "", numero: e?.numero ?? "", complemento: e?.complemento ?? "", bairro: e?.bairro ?? "",
     cep: fmtCep(e?.cep ?? ""), contador_id: e?.contador_id ?? null,
     telefone: e?.telefone ?? "", email: e?.email ?? "", natureza_juridica: e?.natureza_juridica ?? "", competencia_inicio: e?.competencia_inicio ?? "",
@@ -171,7 +171,7 @@ export function CadastroEmpresa({ empresa, onFechar, onSalvo }: { empresa?: Empr
       const corpo = {
         codigo: nulo(form.codigo), cnpj: form.cnpj, razao_social: form.razao_social, nome_fantasia: nulo(form.nome_fantasia),
         municipio: nulo(form.municipio), uf: nulo(form.uf), data_abertura: form.data_abertura || null,
-        anexo_padrao: form.anexo_padrao, fator_r: form.fator_r, anexo_manual: form.anexo_manual, ativa: form.ativa,
+        anexo_padrao: form.anexo_padrao, fator_r: form.fator_r, anexo_manual: form.anexo_manual, tributacao_anexo: form.tributacao_anexo, ativa: form.ativa,
         cnaes: form.cnaes ?? undefined, cep: form.cep.replace(/\D/g, "") || null, logradouro: nulo(form.logradouro),
         numero: nulo(form.numero), complemento: nulo(form.complemento), bairro: nulo(form.bairro), contador_id: form.contador_id,
         telefone: nulo(form.telefone), email: nulo(form.email), natureza_juridica: nulo(form.natureza_juridica),
@@ -392,27 +392,42 @@ function AbaAtividades({ form, set, cnaes }: PropsAba & { cnaes: CnaeEmpresa[] }
         </div>
       )}
 
-      <div className={`rounded-2xl border p-4 transition ${form.anexo_manual ? "border-amber-200 bg-amber-50/50" : "border-marca-100 bg-marca-50/50"}`}>
-        <label className="flex cursor-pointer items-center gap-3 text-sm">
-          <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${!form.anexo_manual ? "bg-marca-600" : "bg-slate-300"}`}>
-            <input type="checkbox" className="peer sr-only" checked={!form.anexo_manual} onChange={(e) => set({ anexo_manual: !e.target.checked })} />
-            <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${!form.anexo_manual ? "translate-x-5" : "translate-x-0.5"}`} />
-          </span>
-          <span><b className="font-medium text-slate-800">Anexo padrão automático</b><span className="block text-xs text-slate-500">Segue a classificação do CNAE principal</span></span>
-          {!form.anexo_manual && <span className="ml-auto"><Selo cor="azul">{form.fator_r ? "III ou V (Fator R)" : `Anexo ${form.anexo_padrao}`}</Selo></span>}
-        </label>
-        {form.anexo_manual && (
-          <div className="mt-4 grid grid-cols-2 gap-4">
-            <Campo rotulo="Anexo padrão">
-              <select className="input" value={form.anexo_padrao} onChange={(e) => set({ anexo_padrao: e.target.value })}>
-                {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
-              </select>
-            </Campo>
-            <label className="mt-6 flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={form.fator_r} onChange={(e) => set({ fator_r: e.target.checked })} /> Sujeita ao Fator R
+      {/* v0.18.0: Tributação Simples Nacional: uma opção ou a outra (botões de seleção) */}
+      <Secao titulo="Tributação Simples Nacional" dica="Escolha uma opção. Ela define o anexo de cada nota na apuração e na tela de Notas Fiscais." />
+      <div role="radiogroup" aria-label="Tributação Simples Nacional" className="space-y-3">
+        <div className={`rounded-2xl border p-4 transition ${form.tributacao_anexo === "padrao" ? "border-marca-300 bg-marca-50/50 ring-2 ring-marca-100" : "border-slate-200 bg-white"}`}>
+          <label className="flex cursor-pointer items-center gap-3 text-sm">
+            <input type="radio" name="tributacao_anexo" className="h-4 w-4 accent-marca-600" checked={form.tributacao_anexo === "padrao"} onChange={() => set({ tributacao_anexo: "padrao" })} />
+            <span><b className="font-medium text-slate-800">Anexo padrão automático</b><span className="block text-xs text-slate-500">Segue a classificação do CNAE principal</span></span>
+            <span className="ml-auto"><Selo cor={form.tributacao_anexo === "padrao" ? "azul" : "slate"}>{form.fator_r ? "III ou V (Fator R)" : `Anexo ${form.anexo_padrao}`}</Selo></span>
+          </label>
+          <div className="mt-3 border-t border-slate-200/70 pl-7 pt-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={form.anexo_manual} onChange={(e) => set({ anexo_manual: e.target.checked })} />
+              Escolher o anexo padrão à mão (em vez do CNAE principal)
+              {form.tributacao_anexo === "servico" && <span className="text-slate-400">· usado nas notas de serviço sem anexo</span>}
             </label>
+            {form.anexo_manual && (
+              <div className="mt-3 grid grid-cols-2 gap-4">
+                <Campo rotulo="Anexo padrão">
+                  <select className="input" value={form.anexo_padrao} onChange={(e) => set({ anexo_padrao: e.target.value })}>
+                    {["I", "II", "III", "IV", "V"].map((a) => <option key={a} value={a}>Anexo {a}</option>)}
+                  </select>
+                </Campo>
+                <label className="mt-6 flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={form.fator_r} onChange={(e) => set({ fator_r: e.target.checked })} /> Sujeita ao Fator R
+                </label>
+              </div>
+            )}
           </div>
-        )}
+        </div>
+        <label className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-sm transition ${form.tributacao_anexo === "servico" ? "border-marca-300 bg-marca-50/50 ring-2 ring-marca-100" : "border-slate-200 bg-white"}`}>
+          <input type="radio" name="tributacao_anexo" className="h-4 w-4 accent-marca-600" checked={form.tributacao_anexo === "servico"} onChange={() => set({ tributacao_anexo: "servico" })} />
+          <span>
+            <b className="font-medium text-slate-800">Tributar conforme anexo do serviço</b>
+            <span className="block text-xs text-slate-500">Cada nota segue o anexo do serviço dela (Tributário › Serviço). Serviço com Fator R vai ao III ou V pelo Fator R do mês; serviço sem anexo usa o anexo padrão.</span>
+          </span>
+        </label>
       </div>
     </div>
   );

@@ -33,6 +33,7 @@ def init_db():
     engine = get_engine()
     tinha_socios = inspect(engine).has_table("empresa_socios")
     tinha_tomadores = inspect(engine).has_table("tomadores")
+    tinha_servicos = inspect(engine).has_table("servicos")
     tinha_comp_inicio = inspect(engine).has_table("empresas") and any(
         c["name"] == "competencia_inicio" for c in inspect(engine).get_columns("empresas"))
     Base.metadata.create_all(engine)
@@ -43,6 +44,19 @@ def init_db():
         _migrar_responsavel_para_socios(engine)
     _preparar_tomadores(engine, importar_notas=not tinha_tomadores)
     _preparar_esocial(engine)
+    if not tinha_servicos:
+        _preparar_servicos(engine)
+
+
+def _preparar_servicos(engine):
+    """v0.18.0: na primeira vez, cadastra os serviços das notas que já estavam importadas."""
+    from sqlalchemy.orm import Session
+
+    from .services.servicos import importar_das_notas
+
+    with Session(engine) as db:
+        importar_das_notas(db)
+        db.commit()
 
 
 def _preparar_esocial(engine):
