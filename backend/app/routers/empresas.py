@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Cnae, Empresa, EmpresaSocio, NotaFiscal, ReceitaHistorica, utc
+from ..models import Cnae, Empresa, EmpresaSocio, NotaFiscal, PlanoContas, ReceitaHistorica, utc
 from ..security import usuario_atual
 from ..services import cep as servico_cep, opencnpj, planilhas
 from ..services.classificacao import aplicar_em_empresa, preencher_empresa, socios_da_receita
@@ -301,6 +301,8 @@ class DadosEmpresa(BaseModel):
     cep: str | None = None
     responsavel_legal: str | None = None
     contador_id: int | None = None
+    # v0.21.0: plano de contas da empresa (só muda quando vier no pedido)
+    plano_contas_id: int | None = None
     telefone: str | None = None
     email: str | None = None
     natureza_juridica: str | None = None
@@ -421,6 +423,12 @@ def contador_padrao(db: Session):
     return lista[0] if len(lista) == 1 else None
 
 
+def plano_padrao(db: Session):
+    """Se só existe um plano de contas, ele é o padrão das empresas novas."""
+    lista = list(db.scalars(select(PlanoContas).limit(2)))
+    return lista[0] if len(lista) == 1 else None
+
+
 def _classif(db: Session, codigo: str):
     cl = db.get(Cnae, codigo)
     if not cl:
@@ -432,7 +440,7 @@ def publico(e: Empresa, db: Session | None = None):
     d = {c: getattr(e, c) for c in ("id", "codigo", "cnpj", "razao_social", "nome_fantasia", "municipio", "uf",
                                     "data_abertura", "anexo_padrao", "fator_r", "anexo_manual", "tributacao_anexo", "certificado_id",
                                     "ultimo_nsu", "ativa", "logradouro", "numero", "complemento", "bairro", "cep",
-                                    "responsavel_legal", "contador_id", "telefone", "email", "natureza_juridica",
+                                    "responsavel_legal", "contador_id", "plano_contas_id", "telefone", "email", "natureza_juridica",
                                     "capital_social", "observacao", "esocial_class_trib", "esocial_ind_des_folha",
                                     "esocial_ind_opt_reg_eletron", "esocial_ind_porte", "esocial_ind_coop",
                                     "esocial_ind_constr", "cnae_preponderante", "aliq_rat", "fap")}
@@ -441,6 +449,7 @@ def publico(e: Empresa, db: Session | None = None):
     d["socios"] = [{"id": s.id, **{c: getattr(s, c) for c in Socio.model_fields}} for s in e.socios]
     d["endereco_completo"] = endereco_completo(e)
     d["contador"] = {"id": e.contador.id, "nome": e.contador.nome, "crc": e.contador.crc} if e.contador else None
+    d["plano_contas"] = {"id": e.plano_contas.id, "codigo": e.plano_contas.codigo, "nome": e.plano_contas.nome} if e.plano_contas else None
     d["ultima_importacao"] = utc(e.ultima_importacao)
     d["dados_cnpj_em"] = utc(e.dados_cnpj_em)
     if e.certificado:
@@ -469,8 +478,10 @@ def _aplicar_dados(db: Session, e: Empresa, dados: DadosEmpresa):
     campos = dados.model_dump(exclude={"cnaes", "socios"})
     # Campos do e-Social só mudam quando vierem no pedido (a importação por Excel não os envia)
     for k in [k for k in campos if (k.startswith("esocial_") or k in ("cnae_preponderante", "aliq_rat", "fap"))
-              and k not in dados.model_fields_set] + (["tributacao_anexo"] if "tributacao_anexo" not in dados.model_fields_set else []):
+              and k not in dados.model_fields_set] + [k for k in ("tributacao_anexo", "plano_contas_id") if k not in dados.model_fields_set]:
         campos.pop(k)
+    if campos.get("plano_contas_id") and not db.get(PlanoContas, campos["plano_contas_id"]):
+        raise HTTPException(400, "Plano de contas não encontrado")
     for k, v in campos.items():
         setattr(e, k, v)
     if dados.socios is not None:
@@ -549,6 +560,8 @@ def criar(dados: DadosEmpresa, db: Session = Depends(get_db)):
     _aplicar_dados(db, e, dados)
     if not e.contador_id and (c := contador_padrao(db)):
         e.contador_id = c.id
+    if "plano_contas_id" not in dados.model_fields_set and (p := plano_padrao(db)):
+        e.plano_contas_id = p.id
     db.commit()
     return publico(e, db)
 
@@ -621,6 +634,8 @@ async def importar_excel(arquivo: UploadFile = File(...), db: Session = Depends(
                 e.competencia_inicio = comp
             if not e.contador_id and (c := contador_padrao(db)):
                 e.contador_id = c.id
+            if not e.plano_contas_id and (p := plano_padrao(db)):
+                e.plano_contas_id = p.id
             preencher_empresa(db, e, d)
             db.commit()
             resultado.append({**item, "status": "criada" if nova else "atualizada", "razao_social": e.razao_social,

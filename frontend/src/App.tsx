@@ -21,6 +21,7 @@ import Alertas from "./pages/Alertas";
 import Relatorio from "./pages/Relatorio";
 import FatorR from "./pages/FatorR";
 import Contadores from "./pages/Contadores";
+import PlanoContasPagina from "./pages/PlanoContas";
 import Tomadores from "./pages/Tomadores";
 import Servicos from "./pages/Servicos";
 import CTribNacPagina from "./pages/CTribNac";
@@ -78,7 +79,7 @@ export default function App() {
                 <Route path="fator-r" element={<FatorR />} />
                 <Route path="tomadores" element={<Tomadores />} />
                 <Route path="servicos" element={<Servicos />} />
-                <Route path="contabil/plano-de-contas" element={<EmBreve grupo="Contábil" titulo="Plano de Contas" />} />
+                <Route path="contabil/plano-de-contas" element={<PlanoContasPagina />} />
                 <Route path="contabil/configuracao" element={<EmBreve grupo="Contábil" titulo="Configuração Contábil" />} />
                 <Route path="contabil/balancete" element={<EmBreve grupo="Contábil" titulo="Balancete" />} />
                 <Route path="contadores" element={<Contadores />} />
