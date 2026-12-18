@@ -23,6 +23,7 @@ import FatorR from "./pages/FatorR";
 import Contadores from "./pages/Contadores";
 import Tomadores from "./pages/Tomadores";
 import Servicos from "./pages/Servicos";
+import CTribNacPagina from "./pages/CTribNac";
 import RadarPgdas from "./pages/RadarPgdas";
 import Defis from "./pages/Defis";
 import EmBreve from "./pages/EmBreve";
@@ -82,6 +83,7 @@ export default function App() {
                 <Route path="contabil/balancete" element={<EmBreve grupo="Contábil" titulo="Balancete" />} />
                 <Route path="contadores" element={<Contadores />} />
                 <Route path="cnae" element={<CnaePagina />} />
+                <Route path="ctribnac" element={<CTribNacPagina />} />
                 <Route path="certificados" element={<Certificados />} />
                 {usuario.admin && <Route path="usuarios" element={<Usuarios />} />}
                 <Route path="configuracoes" element={<Configuracoes />} />

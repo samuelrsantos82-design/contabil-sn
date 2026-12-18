@@ -9,7 +9,7 @@ import { useApp } from "../contexto";
 import { Botao, Cabecalho, Campo, Cartao, Modal, Selo, useAviso, Vazio } from "../components/ui";
 import { SeletorEmpresas } from "../components/FiltroEmpresas";
 
-/** v0.19.0: Tributário > Apuração automática. Rotinas agendadas que seguem a esteira da Apuração
+/** v0.20.0: Tributário > Apuração automática. Rotinas agendadas que seguem a esteira da Apuração
  * e param a empresa quando o Painel de auditoria não passa. */
 
 type Modo = "conferir" | "aprovar" | "automatico";

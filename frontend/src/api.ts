@@ -57,7 +57,7 @@ export const fmtCpf = (c?: string | null) => (c && c.length === 11 ? c.replace(/
 export type Nota = {
   id: number; chave_acesso: string; tipo: "emitida" | "recebida"; numero?: string; data_emissao?: string;
   competencia?: string; prestador_doc?: string; prestador_nome?: string; tomador_doc?: string; tomador_nome?: string;
-  codigo_servico?: string; descricao_servico?: string; valor_servico: string; valor_iss: string; iss_retido: boolean;
+  codigo_servico?: string; descricao_servico?: string; descricao_nf?: string | null; descricao_oficial?: boolean; valor_servico: string; valor_iss: string; iss_retido: boolean;
   valor_liquido: string; cancelada: boolean; anexo?: string | null; manual?: boolean;
   // v0.18.0: anexo que a nota segue pela regra da empresa
   anexo_exibe?: string; anexo_origem?: "nota" | "servico" | "servico_sem_anexo" | "servico_sem_cadastro" | "padrao"; anexo_regra?: "padrao" | "servico";

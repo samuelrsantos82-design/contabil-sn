@@ -184,7 +184,7 @@ def alertas_empresa(db: Session, e: Empresa, comp: date, cert_escritorio, agora:
         quando = f"venceu há {-dias} dia(s)" if dias < 0 else "vence hoje" if dias == 0 else f"vence em {dias} dia(s)"
         add("alta", "prazo", "DAS ainda não gerado", f"O DAS da competência {quando} ({venc:%d/%m/%Y}).", "/apuracao")
 
-    # v0.19.0: a Apuração automática parou esta empresa (auditoria ou regra): espera o usuário
+    # v0.20.0: a Apuração automática parou esta empresa (auditoria ou regra): espera o usuário
     from ..models import ExecucaoApuracao, ExecucaoEmpresa
     parada = db.scalar(select(ExecucaoEmpresa).join(ExecucaoApuracao).where(
         ExecucaoEmpresa.empresa_id == e.id, ExecucaoApuracao.competencia == comp,

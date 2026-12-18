@@ -1,4 +1,4 @@
-"""v0.19.0 - Apuração automática agendada.
+"""v0.20.0 - Apuração automática agendada.
 
 O robô faz, empresa por empresa, o que o usuário faria nos cards da esteira da Apuração Simples,
 chamando as mesmas funções dos botões:

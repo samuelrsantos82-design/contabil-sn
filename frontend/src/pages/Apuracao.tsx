@@ -177,7 +177,7 @@ export default function Apuracao() {
         subtitulo={<>{empresa.codigo ? `${empresa.codigo} · ` : ""}{empresa.razao_social} · {fmtCnpj(empresa.cnpj)}</>}
         acoes={<MenuAcoes rotulo="Outras ações" itens={outras} carregando={["conferencia", "declaracao", "pgdas"].includes(ocupado)} />} />
 
-      {/* v0.19.0: a Apuração automática passou por esta empresa: onde parou e por quê */}
+      {/* v0.20.0: a Apuração automática passou por esta empresa: onde parou e por quê */}
       <AvisoRotina empresaId={empresa.id} comp={comp} versao={previa?.salva?.atualizado_em ?? ""} aoMudar={carregar} />
 
       {/* v0.17.7: esteira das etapas, na ordem. Cada card só libera quando a etapa obrigatória anterior foi feita. */}

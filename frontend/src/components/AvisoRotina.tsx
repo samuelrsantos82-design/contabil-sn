@@ -13,7 +13,7 @@ const CORES: Record<string, string> = {
   slate: "border-slate-200 bg-slate-50 text-slate-700",
 };
 
-/** v0.19.0: aviso na Apuração quando a rotina automática passou pela empresa nesta competência. */
+/** v0.20.0: aviso na Apuração quando a rotina automática passou pela empresa nesta competência. */
 export function AvisoRotina({ empresaId, comp, versao, aoMudar }: { empresaId: number; comp: string; versao: string; aoMudar: () => void }) {
   const avisar = useAviso();
   const [info, setInfo] = useState<Info | null>(null);

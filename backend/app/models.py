@@ -423,7 +423,26 @@ class Servico(Base):
     fator_r: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     observacao: Mapped[str | None] = mapped_column(String(400))
     origem: Mapped[str | None] = mapped_column(String(10))  # manual | nota
+    # v0.18.2: quem definiu o anexo (manual | analista) e a última sugestão do Analista de IA
+    classificado_por: Mapped[str | None] = mapped_column(String(10))
+    ia_anexo: Mapped[str | None] = mapped_column(String(3))
+    ia_fator_r: Mapped[bool | None] = mapped_column(Boolean)
+    ia_justificativa: Mapped[str | None] = mapped_column(String(600))
+    ia_confianca: Mapped[str | None] = mapped_column(String(5))
+    ia_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class CTribNac(Base):
+    """v0.19.1: tabela oficial de códigos de tributação nacional da NFS-e (Anexo B do Sistema Nacional NFS-e).
+    Vem embutida no sistema e pode ser atualizada importando a planilha oficial."""
+    __tablename__ = "ctribnac"
+    codigo: Mapped[str] = mapped_column(String(6), primary_key=True)  # 6 dígitos, ex.: 010701
+    item_lc116: Mapped[str | None] = mapped_column(String(10))  # ex.: 01.07
+    descricao: Mapped[str] = mapped_column(String(1000))
+    incidencia: Mapped[str | None] = mapped_column(String(5))  # regra de incidência do ISSQN (EP, LP, ET...)
+    origem: Mapped[str] = mapped_column(String(10), default="embutida")  # embutida | importada
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
 
 
@@ -584,7 +603,7 @@ def cliente_na_competencia(e: "Empresa", comp: date) -> bool:
 
 
 class AgendamentoApuracao(Base):
-    """v0.19.0: rotina agendada que apura o Simples sozinha (Tributário > Apuração automática).
+    """v0.20.0: rotina agendada que apura o Simples sozinha (Tributário > Apuração automática).
     Segue a esteira da Apuração e para a empresa quando o Painel de auditoria não passa."""
     __tablename__ = "agendamentos_apuracao"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -610,7 +629,7 @@ class AgendamentoApuracao(Base):
 
 
 class ExecucaoApuracao(Base):
-    """v0.19.0: uma execução da rotina numa competência (a repescagem continua a mesma execução)."""
+    """v0.20.0: uma execução da rotina numa competência (a repescagem continua a mesma execução)."""
     __tablename__ = "execucoes_apuracao"
     __table_args__ = (UniqueConstraint("agendamento_id", "competencia"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -628,7 +647,7 @@ class ExecucaoApuracao(Base):
 
 
 class ExecucaoEmpresa(Base):
-    """v0.19.0: onde cada empresa está na execução e por que parou."""
+    """v0.20.0: onde cada empresa está na execução e por que parou."""
     __tablename__ = "execucoes_apuracao_empresas"
     __table_args__ = (UniqueConstraint("execucao_id", "empresa_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)

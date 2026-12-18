@@ -1,4 +1,4 @@
-"""v0.19.0 - Tributário > Apuração automática: rotinas agendadas, execuções e decisões do usuário."""
+"""v0.20.0 - Tributário > Apuração automática: rotinas agendadas, execuções e decisões do usuário."""
 import json
 from datetime import date, datetime, timezone
 

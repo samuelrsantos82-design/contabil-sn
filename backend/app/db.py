@@ -49,10 +49,24 @@ def init_db():
         _preparar_servicos(engine)
     if not tinha_agendamentos:
         _preparar_apuracao_automatica(engine)
+    _carregar_ctribnac(engine)
+
+
+def _carregar_ctribnac(engine):
+    """v0.19.1: carrega a tabela cTribNac embutida e põe a descrição oficial nos serviços."""
+    from sqlalchemy.orm import Session
+
+    from .services.ctribnac import carregar_embutida
+    from .services.servicos import sincronizar_descricoes
+
+    with Session(engine) as db:
+        carregar_embutida(db)
+        sincronizar_descricoes(db)
+        db.commit()
 
 
 def _preparar_apuracao_automatica(engine):
-    """v0.19.0: deixa a Rotina mensal sugerida pronta (pausada, no modo Só conferir) para o usuário revisar e ativar."""
+    """v0.20.0: deixa a Rotina mensal sugerida pronta (pausada, no modo Só conferir) para o usuário revisar e ativar."""
     from sqlalchemy.orm import Session
 
     from .models import AgendamentoApuracao

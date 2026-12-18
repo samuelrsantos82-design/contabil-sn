@@ -1,4 +1,4 @@
-"""v0.19.0: Apuração automática agendada (robô da esteira com os portões do Painel de auditoria)."""
+"""v0.20.0: Apuração automática agendada (robô da esteira com os portões do Painel de auditoria)."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
