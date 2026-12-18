@@ -272,3 +272,74 @@ def test_validacoes_do_agendamento(client):
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "dia": 10, "dia_limite": 5}).status_code == 400
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "todas_empresas": False}).status_code == 400
     assert client.post("/api/apuracao-automatica/agendamentos", json={**base, "hora": "25:00"}).status_code == 422
+
+
+def test_executar_agora_antes_nao_impede_o_horario_agendado(client, fake):
+    """v0.20.2: o usuário clicou em Executar agora no mesmo dia; no horário agendado a rotina roda igual."""
+    login(client)
+    _empresa(client, notas=())
+    aid = _rotina(client, competencia_fixa=None, dia=18, hora="19:55", dia_limite=18)
+    r = client.post(f"/api/apuracao-automatica/agendamentos/{aid}/executar", json={"competencia": "2026-11"})
+    assert r.status_code == 200
+    from app import db as dbmod
+    with dbmod._Session() as s:
+        assert robo.tick(s, datetime(2026, 12, 18, 19, 54, tzinfo=BR)) == []
+        assert len(robo.tick(s, datetime(2026, 12, 18, 19, 55, tzinfo=BR))) == 1
+        assert robo.tick(s, datetime(2026, 12, 18, 19, 56, tzinfo=BR)) == []  # uma vez só
+    ag = client.get(f"/api/apuracao-automatica/agendamentos/{aid}").json()
+    assert ag["agendada_em"] == "2026-12-18"
+
+
+def test_mudar_o_dia_no_mesmo_mes_executa_de_novo(client, fake):
+    login(client)
+    _empresa(client, notas=())
+    aid = _rotina(client, competencia_fixa=None, dia=5, hora="07:00", dia_limite=20)
+    from app import db as dbmod
+    with dbmod._Session() as s:
+        assert len(robo.tick(s, datetime(2026, 12, 5, 7, 0, tzinfo=BR))) == 1
+    r = client.get(f"/api/apuracao-automatica/agendamentos/{aid}").json()
+    dados = {k: r[k] for k in ("nome", "ativo", "modo", "todas_empresas", "empresas", "competencia_fixa",
+                               "hora", "dia_limite", "executar_ao_abrir", "buscar_notas", "regras")}
+    assert client.put(f"/api/apuracao-automatica/agendamentos/{aid}", json={**dados, "dia": 18, "hora": "19:55"}).status_code == 200
+    with dbmod._Session() as s:
+        assert len(robo.tick(s, datetime(2026, 12, 18, 19, 56, tzinfo=BR))) == 1
+
+
+def test_agendador_mostra_que_esta_ligado(client):
+    login(client)
+    r = client.get("/api/apuracao-automatica/agendador").json()
+    assert r["ligado"] is False  # nos testes o agendador fica desligado
+    robo.iniciar_agendador(intervalo=3600)
+    try:
+        assert client.get("/api/apuracao-automatica/agendador").json()["ligado"] is True
+    finally:
+        robo.parar_agendador()
+
+
+def test_portal_falha_mas_ja_tem_notas_segue_a_apuracao(client, fake, monkeypatch):
+    """v0.20.2: se a busca no Portal Nacional falhar e já houver notas da competência, a rotina segue com elas."""
+    from fastapi import HTTPException
+    from app.routers import notas
+
+    def falha(eid, db):
+        raise HTTPException(502, "O Portal Nacional devolveu um erro: E2299 instável")
+    monkeypatch.setattr(notas, "importar_portal", falha)
+    login(client)
+    eid = _empresa(client)
+    fake.valor = _valor_sistema(client, eid)
+    linha = _executar(client, _rotina(client, buscar_notas=True))["empresas"][0]
+    assert linha["situacao"] == "pronta" and linha["etapa"] == "auditoria2", linha
+    aviso = [r for r in linha["log"] if r["etapa"] == "notas"]
+    assert aviso and aviso[0]["status"] == "atencao" and "1 nota(s) de 10/2026" in aviso[0]["texto"]
+
+
+def test_portal_falha_sem_notas_da_competencia_e_erro_tecnico(client, fake, monkeypatch):
+    from fastapi import HTTPException
+    from app.routers import notas
+
+    monkeypatch.setattr(notas, "importar_portal",
+                        lambda eid, db: (_ for _ in ()).throw(HTTPException(502, "Portal fora do ar")))
+    login(client)
+    _empresa(client, notas=(("1", "2026-09"),))
+    linha = _executar(client, _rotina(client, buscar_notas=True))["empresas"][0]
+    assert linha["situacao"] == "erro_tecnico" and linha["etapa"] == "notas", linha

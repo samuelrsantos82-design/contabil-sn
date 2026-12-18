@@ -24,10 +24,11 @@ import threading
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import (AgendamentoApuracao, Empresa, ExecucaoApuracao, ExecucaoEmpresa, na_competencia, utc)
+from ..models import (AgendamentoApuracao, Empresa, ExecucaoApuracao, ExecucaoEmpresa, NotaFiscal, na_competencia,
+                      utc)
 
 log = logging.getLogger("contabil.apuracao_automatica")
 BRASILIA = timezone(timedelta(hours=-3))  # sem horário de verão desde 2019
@@ -147,6 +148,12 @@ def proxima_execucao(ag: AgendamentoApuracao, agora: datetime | None = None) -> 
     if not ag.ativo:
         return None
     agora = agora or agora_br()
+    dia = min(ag.dia, 28)
+    hoje = agora.date()
+    if (ag.agendada_em != date(hoje.year, hoje.month, dia) and dia <= hoje.day <= max(ag.dia_limite or dia, dia)
+            and agora >= datetime.combine(date(hoje.year, hoje.month, dia), _hora(ag), BRASILIA)
+            and (ag.executar_ao_abrir or hoje.day == dia)):
+        return agora  # a execução deste mês está atrasada: sai na próxima conferência do agendador
     ano, mes = agora.year, agora.month
     for _ in range(3):
         quando = datetime.combine(date(ano, mes, min(ag.dia, 28)), _hora(ag), BRASILIA)
@@ -161,6 +168,14 @@ def _log(ee: ExecucaoEmpresa, etapa: str | None, status: str, texto: str):
     itens = json.loads(ee.log_json or "[]")
     itens.append({"em": datetime.now(timezone.utc).isoformat(), "etapa": etapa, "status": status, "texto": texto[:2000]})
     ee.log_json = json.dumps(itens[-80:], ensure_ascii=False)
+
+
+def notas_da_competencia(db: Session, eid: int, comp: date) -> int:
+    """Quantas notas não canceladas a empresa já tem lançadas na competência."""
+    fim = date(comp.year + comp.month // 12, comp.month % 12 + 1, 1)
+    return db.scalar(select(func.count(NotaFiscal.id)).where(
+        NotaFiscal.empresa_id == eid, NotaFiscal.competencia >= date(comp.year, comp.month, 1),
+        NotaFiscal.competencia < fim, NotaFiscal.cancelada.is_(False))) or 0
 
 
 def _etapa(db: Session, ee: ExecucaoEmpresa, etapa: str):
@@ -212,8 +227,17 @@ def processar(db: Session, ee: ExecucaoEmpresa):
         if not (a and a.situacao == "transmitida"):
             if ag.buscar_notas and not (a and a.fechada):
                 _etapa(db, ee, "notas")
-                r = notas.importar_portal(eid, db)
-                _log(ee, "notas", "ok", f"{r.get('nova', 0)} nota(s) nova(s) no Portal Nacional")
+                try:
+                    r = notas.importar_portal(eid, db)
+                    _log(ee, "notas", "ok", f"{r.get('nova', 0)} nota(s) nova(s) no Portal Nacional")
+                except HTTPException as ex:
+                    # Se a empresa já tem notas da competência no sistema, segue com elas
+                    qtd = notas_da_competencia(db, eid, comp)
+                    if not qtd:
+                        raise
+                    _log(ee, "notas", "atencao",
+                         f"Não foi possível buscar notas no Portal Nacional ({ex.detail}). "
+                         f"Seguindo com as {qtd} nota(s) de {comp:%m/%Y} já lançadas em Notas fiscais.")
 
             _etapa(db, ee, "calcular")
             if a and a.fechada:
@@ -386,7 +410,14 @@ def rodar(db: Session, ex: ExecucaoApuracao, situacoes: set[str] | None = None, 
 
 
 def tick(db: Session, agora: datetime | None = None) -> list[int]:
-    """Chamado a cada minuto pelo agendador. Devolve os ids das execuções que rodaram."""
+    """Chamado a cada minuto pelo agendador. Devolve os ids das execuções que rodaram.
+
+    - Execução principal: uma vez por mês, no dia e horário da rotina (ou ao abrir o sistema, se perdeu o
+      horário e a rotina permite, até o dia limite). Passa por todas as empresas, inclusive as paradas e as
+      que já foram feitas à mão com "Executar agora" (essas não contam como a execução agendada).
+    - Repescagem: nos dias seguintes, no mesmo horário, empresas novas, pendentes e com erro técnico.
+    - Nova tentativa de erro técnico quando a hora dela chega.
+    """
     agora = agora or agora_br()
     hoje = agora.date()
     rodou = []
@@ -397,16 +428,22 @@ def tick(db: Session, agora: datetime | None = None) -> list[int]:
         if not (dia <= hoje.day <= limite):
             continue
         horario = datetime.combine(hoje, _hora(ag), BRASILIA)
-        ex = db.scalar(select(ExecucaoApuracao).where(ExecucaoApuracao.agendamento_id == ag.id,
-                                                      ExecucaoApuracao.competencia == comp))
-        if ex is None:
+        dia_agendado = date(hoje.year, hoje.month, dia)
+        if ag.agendada_em != dia_agendado:
             if hoje.day == dia and agora < horario:
                 continue
             if not ag.executar_ao_abrir and (hoje.day != dia or agora > horario + timedelta(hours=1)):
                 continue  # perdeu o horário e a rotina não executa ao abrir
-            ex = preparar(db, ag, comp)
-            rodar(db, ex, agora=agora)
+            ag.agendada_em = dia_agendado
+            ex = preparar(db, ag, comp)  # grava agendada_em junto
+            log.info("Apuração automática: %s executando a competência %s", ag.nome, comp)
+            rodar(db, ex, situacoes={"pendente", "erro_tecnico", "parada", "pronta", "aguardando_aprovacao"},
+                  forcar=True, agora=agora)
             rodou.append(ex.id)
+            continue
+        ex = db.scalar(select(ExecucaoApuracao).where(ExecucaoApuracao.agendamento_id == ag.id,
+                                                      ExecucaoApuracao.competencia == comp))
+        if ex is None:
             continue
         rodada = utc(ex.rodada_em).astimezone(BRASILIA).date() if ex.rodada_em else None
         if (rodada is None or rodada < hoje) and agora >= horario:
@@ -450,15 +487,33 @@ def _com_sessao(fn, *args):
             log.exception("Apuração automática: falha na execução")
 
 
+# Situação do agendador, mostrada na tela (para saber se ele está rodando e quando conferiu por último)
+ESTADO = {"ligado": False, "ultima_verificacao": None, "ultimo_erro": None}
+
+
 def iniciar_agendador(intervalo: float = 60.0):
-    """Thread que confere os agendamentos a cada minuto enquanto o sistema está aberto."""
+    """Thread que confere os agendamentos a cada minuto enquanto o sistema está aberto.
+    A primeira conferência é logo ao abrir (executa o que ficou para trás)."""
     _parar_agendador.clear()
+    ESTADO["ligado"] = True
+
+    def verificar(db):
+        try:
+            tick(db)
+            ESTADO["ultimo_erro"] = None
+        except Exception as ex:  # noqa: BLE001
+            ESTADO["ultimo_erro"] = str(ex)[:300]
+            raise
+        finally:
+            ESTADO["ultima_verificacao"] = datetime.now(timezone.utc)
 
     def laco():
-        while not _parar_agendador.wait(intervalo):
+        espera = 5.0  # dá tempo de o sistema terminar de abrir
+        while not _parar_agendador.wait(espera):
+            espera = intervalo
             if TRAVA.acquire(blocking=False):
                 try:
-                    _com_sessao(lambda db: tick(db))
+                    _com_sessao(verificar)
                 finally:
                     TRAVA.release()
     t = threading.Thread(target=laco, daemon=True, name="agendador-apuracao")
@@ -468,3 +523,4 @@ def iniciar_agendador(intervalo: float = 60.0):
 
 def parar_agendador():
     _parar_agendador.set()
+    ESTADO["ligado"] = False
