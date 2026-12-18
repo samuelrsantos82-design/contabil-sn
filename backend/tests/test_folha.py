@@ -256,3 +256,45 @@ def test_alteracao_pro_labore_s2306_e_status_de_rubricas_e_lotacoes(client, monk
     aid2 = r["criadas"][0]["id"]
     assert client.delete(f"/api/trabalhista/pro-labore/alteracoes/{aid2}").status_code == 200
     assert client.get("/api/trabalhista/pro-labore/alteracoes").json()["linhas"][0]["valor"] == "7000.00"
+
+
+def test_rbt12_importar_pro_labore_aceito_e_cpp_do_das(client, monkeypatch):
+    """v0.17.4: Importar dados da Apuração atualiza só o mês: pró-labore do Cálculo Folha com S-1200 aceito
+    + CPP do DAS; a folha do Fator R do mês passa a ser a soma. Meses anteriores ficam como estão."""
+    from tests.conftest import nfse
+    login(client)
+    e = _preparar(client)
+    eid = e["id"]
+    xml = nfse(chave="1", numero="1", comp=COMP, valor="20000.00", ret="2").encode()
+    assert client.post(f"/api/empresas/{eid}/importar-xml", files=[("arquivos", ("n.xml", xml, "text/xml"))]).status_code == 200
+    # mês anterior com folha total antiga: não pode mudar
+    client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "folha": "5000.00"}])
+
+    # S-1200 ainda não aceito: o pró-labore não entra, a CPP sim
+    r = client.post(f"/api/empresas/{eid}/apuracoes/{COMP}/importar-folha").json()
+    assert r["pro_labore"] is None and "S-1200" in r["avisos"][0]
+    cpp = r["cpp"]
+    assert float(cpp) > 0
+
+    _simular(monkeypatch, ESocialFalso())
+    for f in (1, 1, 2):
+        _enviar(client, f, e["id"])
+        client.post("/api/trabalhista/fases/consultar", json={})
+    client.post("/api/trabalhista/folha/enviar", json={"competencia": COMP, "empresas": [eid], "remuneracao": True,
+                                                       "fechamento": False, "dctfweb": False})
+    client.post("/api/trabalhista/fases/consultar", json={})
+    assert _folha(client)["linhas"][0]["s1200"]["situacao"] == "aceito"
+
+    r = client.post(f"/api/empresas/{eid}/apuracoes/{COMP}/importar-folha").json()
+    assert r["pro_labore"] == "6000.00" and r["cpp"] == cpp and r["avisos"] == []
+    p = client.get(f"/api/empresas/{eid}/apuracoes/{COMP}/previa").json()
+    assert p["pro_labore_pa"] == "6000.00" and p["cpp_pa"] == cpp and p["folha_origem_pa"] == "esocial"
+    assert float(p["folha_pa"]) == 6000 + float(cpp)
+    out = {m["competencia"]: m for m in p["meses"]}["2026-10"]
+    assert out["folha"] == "5000.00" and out["pro_labore"] == "5000.00" and out["cpp"] is None
+
+    # a tela grava as partes: a folha do Fator R é a soma
+    client.put(f"/api/empresas/{eid}/receitas-historicas", json=[{"competencia": "2026-10", "pro_labore": "4000.00", "cpp": "300.00"}])
+    p = client.get(f"/api/empresas/{eid}/apuracoes/{COMP}/previa").json()
+    out = {m["competencia"]: m for m in p["meses"]}["2026-10"]
+    assert out["folha"] == "4300.00" and out["cpp"] == "300.00"

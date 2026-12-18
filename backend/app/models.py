@@ -422,6 +422,10 @@ class ReceitaHistorica(Base):
     tem_folha: Mapped[bool] = mapped_column(Boolean, default=True)
     folha_origem: Mapped[str | None] = mapped_column(String(20))  # manual | esocial | planilha | serpro
     folha_atualizada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v0.17.4: a folha do Fator R é o pró-labore + a CPP paga no DAS do mês. None = parte não informada
+    # (meses antigos só têm a folha total).
+    pro_labore: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    cpp: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
 
 
 class Apuracao(Base):

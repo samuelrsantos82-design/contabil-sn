@@ -16,10 +16,10 @@ type Salva = {
   das_gerado_em?: string | null; fechada: boolean; fechada_em?: string | null; ciencia_quebra: boolean;
   exige_retificadora: boolean; pgdas_valor?: string | null; erro_etapa?: string | null; erro_msg?: string | null; erro_em?: string | null;
 };
-type Mes = { competencia: string; receita: string; folha: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
+type Mes = { competencia: string; receita: string; folha: string | null; pro_labore: string | null; cpp: string | null; origem: "informado" | "notas" | "sem dados"; notas: number };
 type ItemAuditoria = { id: string; titulo: string; status: "ok" | "atencao" | "erro"; detalhe: string; acao: string | null };
 type Previa = {
-  calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null; meses: Mes[]; folha_pa: string | null; exige_folha: boolean;
+  calculo: Calculo; quantidade_notas: number; folha12: string; salva: Salva | null; meses: Mes[]; folha_pa: string | null; pro_labore_pa: string | null; cpp_pa: string | null; folha_origem_pa: string | null; folha_atualizada_pa: string | null; exige_folha: boolean;
   rba: string; fator_r: string | null; auditoria: ItemAuditoria[];
   receitas: { servicos: string; iss_retido: string; sem_retencao: string; canceladas: number; canceladas_valor: string; liquida: string };
 };
@@ -573,21 +573,27 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
   const meses = previa.meses;
   const fatorR = true; // a folha é sempre mostrada: o PGDAS-D a exige nas atividades do Fator R
   const [foco, setFoco] = useState<number | null>(null);
-  const [folhas, setFolhas] = useState<Record<string, string>>({});
+  // v0.17.4: a folha do Fator R de cada mês é o pró-labore (Cálculo Folha, S-1200 aceito) + a CPP do DAS
+  type Partes = { pro_labore: string; cpp: string };
+  const [folhas, setFolhas] = useState<Record<string, Partes>>({});
   const [salvando, setSalvando] = useState(false);
+  const [importando, setImportando] = useState(false);
+  const [importado, setImportado] = useState<{ pro_labore: string | null; cpp: string; fonte_cpp: string; avisos: string[] } | null>(null);
   useEffect(() => {
-    const f: Record<string, string> = {};
-    meses.forEach((m) => { f[m.competencia] = m.folha ?? ""; });
-    f[comp] = previa.folha_pa ?? "";
+    const f: Record<string, Partes> = {};
+    meses.forEach((m) => { f[m.competencia] = { pro_labore: m.pro_labore ?? "", cpp: m.cpp ?? "" }; });
+    f[comp] = { pro_labore: previa.pro_labore_pa ?? "", cpp: previa.cpp_pa ?? "" };
     setFolhas(f);
   }, [previa, comp, meses]);
-  const faltando = Object.entries(folhas).filter(([, v]) => v === "").map(([c]) => c);
+  const informada = (c: string) => !!folhas[c] && (folhas[c].pro_labore !== "" || folhas[c].cpp !== "");
+  const folhaDe = (c: string) => (informada(c) ? Number(folhas[c].pro_labore || 0) + Number(folhas[c].cpp || 0) : null);
+  const faltando = Object.keys(folhas).filter((c) => !informada(c));
   const salvarFolhas = async () => {
     setSalvando(true);
     try {
       await api.put(`/api/empresas/${empresaId}/receitas-historicas`,
-        Object.entries(folhas).map(([competencia, v]) => ({ competencia, folha: v === "" ? null : v })));
-      avisar("ok", "Folha de salários salva");
+        Object.entries(folhas).map(([competencia, v]) => ({ competencia, pro_labore: v.pro_labore === "" ? null : v.pro_labore, cpp: v.cpp === "" ? null : v.cpp })));
+      avisar("ok", "Pró-labore e CPP salvos");
       aoSalvar();
     } catch (e) {
       avisar("erro", (e as Error).message);
@@ -595,10 +601,25 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
       setSalvando(false);
     }
   };
-  const inputFolha = (c: string) => (
-    <input className={`input w-36 py-1 text-right ${folhas[c] === "" && previa.exige_folha ? "border-amber-400 bg-amber-50" : ""}`} type="number" step="0.01" min="0"
-      placeholder="não informada" value={folhas[c] ?? ""} onChange={(e) => setFolhas({ ...folhas, [c]: e.target.value })} />
+  const importar = async () => {
+    setImportando(true);
+    try {
+      const r = await api.post<{ pro_labore: string | null; cpp: string; fonte_cpp: string; avisos: string[] }>(`/api/empresas/${empresaId}/apuracoes/${comp}/importar-folha`);
+      setImportado(r);
+      aoSalvar();
+    } catch (e) {
+      avisar("erro", (e as Error).message);
+    } finally {
+      setImportando(false);
+    }
+  };
+  const inputParte = (c: string, k: keyof Partes) => (
+    <input className={`input w-32 py-1 text-right ${!informada(c) && previa.exige_folha ? "border-amber-400 bg-amber-50" : ""}`} type="number" step="0.01" min="0"
+      placeholder="não informado" value={folhas[c]?.[k] ?? ""}
+      onChange={(e) => setFolhas({ ...folhas, [c]: { ...(folhas[c] ?? { pro_labore: "", cpp: "" }), [k]: e.target.value } })} />
   );
+  const celFolha = (c: string) => <td className="text-right tabular-nums text-slate-600">{folhaDe(c) === null ? "—" : brl(folhaDe(c))}</td>;
+  const soma = (k: keyof Partes) => meses.reduce((t, m) => t + Number(folhas[m.competencia]?.[k] || 0), 0);
   const valores = meses.map((m) => Number(m.receita));
   const max = Math.max(...valores, 0);
   // escala "redonda" para as linhas de grade
@@ -609,6 +630,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
   const semDados = meses.filter((m) => m.origem === "sem dados").length;
 
   return (
+    <>
     <Cartao titulo="Faturamento dos 12 meses (RBT12)" acoes={<span className="text-sm text-slate-500">RBT12: <b className="text-slate-800">{brl(rbt12)}</b></span>}>
       <div className="relative pl-14">
         <div className="relative h-48">
@@ -629,7 +651,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
                     <div className="pointer-events-none absolute bottom-full z-10 mb-2 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-lg">
                       <p className="font-medium capitalize">{fmtComp(m.competencia)}</p>
                       <p className="tabular-nums">Receita: {brl(m.receita)}</p>
-                      {fatorR && <p className="tabular-nums">Folha: {brl(m.folha)}</p>}
+                      {fatorR && <p className="tabular-nums">Pró-labore: {brl(m.pro_labore)} · CPP: {brl(m.cpp)}</p>}
                       <p className="text-slate-300">{ORIGEM[m.origem][0]}{m.notas ? ` · ${m.notas} nota(s)` : ""}</p>
                     </div>
                   )}
@@ -649,39 +671,61 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
       )}
 
       <details className="mt-4" open>
-        <summary className="cursor-pointer text-sm font-medium text-marca-700">Tabela do RBT12 e folha de salários mês a mês</summary>
+        <summary className="cursor-pointer text-sm font-medium text-marca-700">Tabela do RBT12, pró-labore e CPP mês a mês</summary>
         {previa.exige_folha && faltando.length > 0 && (
           <p className="mt-3 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            O PGDAS-D exige a folha dos 12 meses anteriores e do próprio mês nesta atividade. Faltam {faltando.length} mês(es) (campos em amarelo). Se não houve folha, digite 0.
+            O PGDAS-D exige a folha dos 12 meses anteriores e do próprio mês nesta atividade. Faltam {faltando.length} mês(es) (campos em amarelo). Se não houve pró-labore nem CPP, digite 0.
           </p>
         )}
         <div className="mt-3 overflow-x-auto">
           <table className="tabela">
-            <thead><tr><th>Mês</th><th className="text-right">Receita bruta</th>{fatorR && <th className="text-right">Folha</th>}<th>Origem</th></tr></thead>
+            <thead><tr><th>Mês</th><th className="text-right">Receita bruta</th>{fatorR && <><th className="text-right">Pró-labore</th><th className="text-right">CPP</th><th className="text-right" title="Pró-labore + CPP: folha de salários usada no Fator R">Folha (Fator R)</th></>}<th>Origem</th></tr></thead>
             <tbody>
               {meses.map((m) => (
                 <tr key={m.competencia}>
                   <td className="capitalize">{fmtComp(m.competencia)}</td>
                   <td className="text-right tabular-nums">{brl(m.receita)}</td>
-                  {fatorR && <td className="text-right">{inputFolha(m.competencia)}</td>}
+                  {fatorR && <><td className="text-right">{inputParte(m.competencia, "pro_labore")}</td><td className="text-right">{inputParte(m.competencia, "cpp")}</td>{celFolha(m.competencia)}</>}
                   <td><Selo cor={ORIGEM[m.origem][1]}>{ORIGEM[m.origem][0]}</Selo>{m.notas > 0 && m.origem === "informado" && <span className="ml-2 text-xs text-slate-400">{m.notas} nota(s) no sistema</span>}</td>
                 </tr>
               ))}
-              <tr className="font-semibold"><td>Total (RBT12)</td><td className="text-right tabular-nums">{brl(rbt12)}</td>{fatorR && <td className="text-right tabular-nums">{brl(meses.reduce((s, m) => s + Number(folhas[m.competencia] || 0), 0))}</td>}<td></td></tr>
+              <tr className="font-semibold"><td>Total (RBT12)</td><td className="text-right tabular-nums">{brl(rbt12)}</td>{fatorR && <><td className="text-right tabular-nums">{brl(soma("pro_labore"))}</td><td className="text-right tabular-nums">{brl(soma("cpp"))}</td><td className="text-right tabular-nums">{brl(soma("pro_labore") + soma("cpp"))}</td></>}<td></td></tr>
               <tr className="bg-marca-50/50">
                 <td><span className="capitalize">{fmtComp(comp)}</span> <span className="text-xs font-normal text-slate-500">(mês da apuração)</span></td>
                 <td className="text-right tabular-nums">{brl(previa.calculo.receita_mes)}</td>
-                <td className="text-right">{inputFolha(comp)}</td>
-                <td><span className="text-xs text-slate-500">folha do próprio mês também é exigida</span></td>
+                <td className="text-right">{inputParte(comp, "pro_labore")}</td>
+                <td className="text-right">{inputParte(comp, "cpp")}</td>
+                {celFolha(comp)}
+                <td><span className="text-xs text-slate-500">{previa.folha_origem_pa === "esocial" && previa.folha_atualizada_pa
+                  ? `importado em ${new Date(previa.folha_atualizada_pa.endsWith("Z") || previa.folha_atualizada_pa.includes("+") ? previa.folha_atualizada_pa : previa.folha_atualizada_pa + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                  : "folha do próprio mês também é exigida"}</span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div className="mt-3 flex justify-end">
-          <Botao variante="secundario" icone={<Save className="h-4 w-4" />} carregando={salvando} onClick={salvarFolhas}>Salvar folha</Botao>
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+          <span className="mr-auto max-w-md text-xs text-slate-400">Importar dados atualiza só {fmtComp(comp)}: pró-labore do Cálculo Folha (S-1200 aceito) e CPP do DAS.</span>
+          <Botao variante="secundario" icone={<RefreshCw className="h-4 w-4" />} carregando={importando} onClick={importar}
+            title={`Atualiza o pró-labore e a CPP de ${fmtComp(comp)}. Os meses anteriores não mudam.`}>Importar dados</Botao>
+          <Botao variante="secundario" icone={<Save className="h-4 w-4" />} carregando={salvando} onClick={salvarFolhas}>Salvar</Botao>
         </div>
       </details>
     </Cartao>
+    <Modal aberto={!!importado} titulo={`Dados importados: ${fmtComp(comp)}`} onFechar={() => setImportado(null)}>
+      {importado && (
+        <div className="space-y-3 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-slate-50 px-4 py-3"><p className="text-xs text-slate-500">Pró-labore</p>
+              <p className="text-lg font-semibold tabular-nums">{importado.pro_labore === null ? "não importado" : brl(importado.pro_labore)}</p></div>
+            <div className="rounded-xl bg-slate-50 px-4 py-3"><p className="text-xs text-slate-500">CPP ({importado.fonte_cpp})</p>
+              <p className="text-lg font-semibold tabular-nums">{brl(importado.cpp)}</p></div>
+          </div>
+          {importado.avisos.map((a) => <p key={a} className="flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{a}</p>)}
+          <div className="flex justify-end"><Botao onClick={() => setImportado(null)}>Fechar</Botao></div>
+        </div>
+      )}
+    </Modal>
+    </>
   );
 }
