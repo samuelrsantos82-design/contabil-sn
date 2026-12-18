@@ -64,8 +64,9 @@ def test_socio_pro_labore_validacoes_e_id_preservado(client):
     login(client)
     r = client.post("/api/empresas", json={**EMPRESA, "socios": [{**SOCIO, "cpf": None}]})
     assert r.status_code == 400 and "CPF" in r.json()["detail"]
-    r = client.post("/api/empresas", json={**EMPRESA, "socios": [{**SOCIO, "valor_pro_labore": None}]})
-    assert r.status_code == 400 and "valor do pró-labore" in r.json()["detail"]
+    # v0.17.0: o valor do pró-labore é informado no Cadastro Pró-labore (Trabalhista), não no Quadro Societário
+    r = client.post("/api/empresas", json={**EMPRESA, "socios": [{**SOCIO, "valor_pro_labore": "-1"}]})
+    assert r.status_code == 400 and "negativo" in r.json()["detail"]
     assert client.post("/api/empresas", json={**EMPRESA, "socios": [{**SOCIO, "sexo": "X"}]}).status_code == 422
     e = _empresa(client)
     s = e["socios"][0]

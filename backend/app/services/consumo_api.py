@@ -46,6 +46,8 @@ NOMES_SERVICO = {
     "CONSDECLARACAO142": "DEFIS transmitidas",
     "CONSULTIMADECREC143": "Última DEFIS e recibo",
     "CONSDECREC144": "DEFIS e recibo (por número)",
+    "GERARGUIA31": "DARF da DCTFWeb",
+    "CONSRECIBO32": "Recibo da DCTFWeb",
 }
 
 _CHAVE_PRECOS = "consumo_api_precos"

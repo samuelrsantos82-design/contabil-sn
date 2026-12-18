@@ -59,7 +59,7 @@ def test_regras_do_fechamento():
     assert regra_fechamento(e, comp, base, date(2026, 12, 18)) is None  # sem movimento
     assert "futura" in regra_fechamento(e, date(2027, 1, 1), base, date(2026, 12, 18))
     assert "S-1000" in regra_fechamento(e, comp, {**base, "s1000_ok": False}, date(2026, 12, 18))
-    assert "Gere o pró-labore" in regra_fechamento(e, comp, {**base, "socios_pl": [1]}, date(2026, 12, 18))
+    assert "Calcule o pró-labore" in regra_fechamento(e, comp, {**base, "socios_pl": [1]}, date(2026, 12, 18))
     pend = {**base, "estados": {"S-1200": [{"tipo": "S-1200", "descricao": "Remuneração", "situacao": "rejeitado"}], "S-1210": []}}
     assert "S-1200 Remuneração" in regra_fechamento(e, comp, pend, date(2026, 12, 18))
     assert "já fechada" in regra_fechamento(e, comp, {**base, "ultimo": SimpleNamespace(situacao="aceito")}, date(2026, 12, 18))

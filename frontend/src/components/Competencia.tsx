@@ -4,7 +4,7 @@ import { fmtComp, fmtCompLongo, mesVizinho } from "../api";
 import { useApp, useCompetencia } from "../contexto";
 
 /** Telas cuja competência fica no alto, ao lado do filtro de empresas. */
-export const TELAS_COMPETENCIA_TOPO = ["/alertas", "/notas", "/apuracao", "/esocial", "/trabalhista/pro-labore", "/trabalhista/eventos", "/trabalhista/tabelas-calculo", "/contabil/balancete"];
+export const TELAS_COMPETENCIA_TOPO = ["/alertas", "/notas", "/apuracao", "/esocial", "/trabalhista/calculo-folha", "/trabalhista/eventos", "/trabalhista/tabelas-calculo", "/contabil/balancete"];
 
 /**
  * Telas que trabalham com competência: nelas só aparecem as empresas que já eram

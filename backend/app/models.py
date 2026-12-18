@@ -292,6 +292,18 @@ class EsocialLote(Base):
     erro_consulta: Mapped[str | None] = mapped_column(Text)
 
 
+class DocumentoDctfweb(Base):
+    """v0.17.0: PDFs da DCTFWeb guardados (recibo da transmissão e DARF), pelo Integra Contador."""
+    __tablename__ = "documentos_dctfweb"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia", "tipo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    tipo: Mapped[str] = mapped_column(String(10))  # recibo | darf
+    conteudo: Mapped[bytes] = mapped_column(LargeBinary)
+    obtido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
 class TabelaInss(Base):
     """v0.16.0: Tabelas de Cálculo > INSS, por vigência (mês/ano de início).
     faixas_json: [{"ate": "1621.00", "aliquota": "7.5"}, ...] (empregado, progressiva por faixa).

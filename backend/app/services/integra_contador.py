@@ -54,6 +54,8 @@ ACAO_POR_SERVICO = {
     "CONSDECLARACAO142": "Consultar",
     "CONSULTIMADECREC143": "Consultar",
     "CONSDECREC144": "Consultar",
+    "GERARGUIA31": "Emitir",
+    "CONSRECIBO32": "Consultar",
 }
 
 # Sequencial de cada serviço no Catálogo de Serviços: vai no X-Request-Tag, que aparece no
@@ -62,6 +64,7 @@ SEQUENCIAL_SERVICO = {
     "TRANSDECLARACAO11": 1, "GERARDAS12": 2, "CONSDECLARACAO13": 3, "CONSULTIMADECREC14": 4,
     "CONSDECREC15": 5, "CONSEXTRATO16": 6,
     "TRANSDECLARACAO141": 14, "CONSDECLARACAO142": 15, "CONSULTIMADECREC143": 16, "CONSDECREC144": 17,
+    "GERARGUIA31": 31, "CONSRECIBO32": 32,
 }
 
 
@@ -249,6 +252,18 @@ class ClienteIntegra:
 
     def defis_declaracao(self, cnpj: str, id_defis: str) -> dict:
         return self.chamar(cnpj, "DEFIS", "CONSDECREC144", {"idDefis": str(id_defis)})
+
+    # ---- DCTFWeb (v0.17.0) -------------------------------------------
+    # categoria GERAL_MENSAL = declaração mensal; anoPA/mesPA = período de apuração.
+    # A resposta traz o PDF em base64 (PDFByteArrayBase64).
+    def dctfweb_recibo(self, cnpj: str, ano: int, mes: int) -> dict:
+        return self.chamar(cnpj, "DCTFWEB", "CONSRECIBO32",
+                           {"categoria": "GERAL_MENSAL", "anoPA": f"{ano:04d}", "mesPA": f"{mes:02d}"})
+
+    def dctfweb_darf(self, cnpj: str, ano: int, mes: int) -> dict:
+        """ATENÇÃO: emite um DARF na Receita. Chame só por folha.obter_dctfweb, que reaproveita o guardado."""
+        return self.chamar(cnpj, "DCTFWEB", "GERARGUIA31",
+                           {"categoria": "GERAL_MENSAL", "anoPA": f"{ano:04d}", "mesPA": f"{mes:02d}"})
 
 
 # Códigos de atividade do PGDAS-D usados no campo idAtividade. CONFIRA na tabela

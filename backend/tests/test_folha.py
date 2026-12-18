@@ -1,0 +1,148 @@
+"""v0.17.0: Cadastro Pró-labore (dados e status do S-2300) e Cálculo Folha (cálculo, envio dos periódicos com
+fechamento agendado e DCTFWeb, holerite em PDF, recibo/DARF da DCTFWeb e download em lote)."""
+import base64
+import io
+import zipfile
+
+from pypdf import PdfReader
+
+from app.routers import folha as fl
+from tests.test_api import login
+from tests.test_esocial_envio import ESocialFalso, _enviar, _simular
+from tests.test_trabalhista import SOCIO, _empresa, _preparar
+
+COMP = "2026-11"
+
+
+def _cad(client):
+    return client.get("/api/trabalhista/pro-labore/cadastro").json()
+
+
+def _folha(client, comp=COMP):
+    return client.get("/api/trabalhista/folha", params={"competencia": comp}).json()
+
+
+def test_cadastro_pro_labore_regras_e_status_s2300(client, monkeypatch):
+    login(client)
+    e = _preparar(client)
+    c = _cad(client)
+    l = c["linhas"][0]
+    assert l["valor"] == "6000.00" and l["inicio"] == "2024-01-10" and l["categoria"] == "723"
+    assert l["s2300"]["situacao"] == "pronto"
+    sid = l["socio_id"]
+    base = {"valor": "6500.00", "inicio": "2024-01-10", "categoria": "723", "dependentes": 1, "cbo": "121010", "cargo": "Diretor"}
+    for extra, trecho in [({"valor": "0"}, "valor"), ({"categoria": "701"}, "Categoria"), ({"cbo": "12"}, "CBO"),
+                          ({"dependentes": -1}, "Dependentes")]:
+        r = client.put(f"/api/trabalhista/pro-labore/socio/{sid}", json={**base, **extra})
+        assert r.status_code == 400 and trecho in r.json()["detail"], r.text
+    assert client.put(f"/api/trabalhista/pro-labore/socio/{sid}", json=base).status_code == 200
+    l = _cad(client)["linhas"][0]
+    assert l["valor"] == "6500.00" and l["dependentes"] == 1 and l["cargo"] == "Diretor"
+
+    # S-2300 aceito: o início não muda mais aqui
+    _simular(monkeypatch, ESocialFalso())
+    for f in (1, 1):
+        _enviar(client, f, e["id"])
+        client.post("/api/trabalhista/fases/consultar", json={})
+    r = client.post("/api/trabalhista/pro-labore/s2300/enviar", json={"empresas": [e["id"]]}).json()
+    assert r["enviados"] == 1, r
+    client.post("/api/trabalhista/fases/consultar", json={})
+    assert _cad(client)["linhas"][0]["s2300"]["situacao"] == "aceito"
+    r = client.put(f"/api/trabalhista/pro-labore/socio/{sid}", json={**base, "inicio": "2024-02-01"})
+    assert r.status_code == 400 and "S-2300" in r.json()["detail"]
+
+
+def test_quadro_societario_sem_valor_do_pro_labore(client):
+    login(client)
+    e = _empresa(client, socios=[{**SOCIO, "valor_pro_labore": None, "esocial_inicio": None}])
+    assert e["socios"][0]["tem_pro_labore"] is True
+    assert _cad(client)["linhas"][0]["valor"] is None
+
+
+def test_folha_so_a_partir_do_inicio(client):
+    login(client)
+    _empresa(client, socios=[{**SOCIO, "esocial_inicio": "2026-11-20"}])
+    assert _folha(client, "2026-10")["linhas"] == [] and _folha(client, "2026-10")["inicio_depois"] == 1
+    f = _folha(client, "2026-11")
+    l = f["linhas"][0]
+    assert l["calculado"] is False and l["inss"] == "660.00" and l["docs"]["holerite"] is False
+    r = client.post("/api/trabalhista/folha/calcular", json={"competencia": "2026-10", "socio_ids": [l["socio_id"]]}).json()
+    assert r["gerados"] == [] and "começa em 11/2026" in r["erros"][0]
+    r = client.post("/api/trabalhista/folha/calcular", json={"competencia": COMP, "socio_ids": [l["socio_id"]]}).json()
+    assert len(r["gerados"]) == 1 and not r["erros"]
+    l = _folha(client)["linhas"][0]
+    assert l["calculado"] is True and l["docs"]["holerite"] is True and l["data_pagamento"] == "2026-11-30"
+
+
+def test_enviar_eventos_com_fechamento_agendado_e_dctfweb(client, monkeypatch):
+    login(client)
+    e = _preparar(client)
+    falso = ESocialFalso()
+    _simular(monkeypatch, falso)
+    for f in (1, 1, 2):
+        _enviar(client, f, e["id"])
+        client.post("/api/trabalhista/fases/consultar", json={})
+    r = client.post("/api/trabalhista/folha/enviar", json={"competencia": COMP, "empresas": [e["id"]], "remuneracao": True,
+                                                            "fechamento": True, "dctfweb": True}).json()
+    etapas = {x["etapa"]: x for x in r["resultados"][0]["etapas"]}
+    assert etapas["Remuneração e pagamento"]["ok"] and "Agendado" in etapas["Fechamento"]["mensagem"]
+    l = _folha(client)["linhas"][0]
+    assert l["s1200"]["situacao"] == "enviado" and "agendado" in l["s1299"]["texto"]
+    c = client.post("/api/trabalhista/fases/consultar", json={}).json()  # aceita S-1200/S-1210 e já fecha
+    assert c["fechamentos"] and "DCTFWeb" in c["fechamentos"][0]
+    client.post("/api/trabalhista/fases/consultar", json={})
+    l = _folha(client)["linhas"][0]
+    assert l["s1200"]["situacao"] == "aceito" and l["s1210"]["situacao"] == "aceito"
+    assert l["s1299"]["status"] == "aceito" and l["dctfweb"]["status"] == "transmitida"
+    # depois de enviado, o cálculo não muda
+    r = client.post("/api/trabalhista/folha/calcular", json={"competencia": COMP, "socio_ids": [l["socio_id"]]}).json()
+    assert not r["gerados"] and "já foi aceita" in r["erros"][0]
+
+
+PDF_FALSO = b"%PDF-1.4 teste"
+
+
+class IntegraFalso:
+    def __init__(self):
+        self.chamadas = []
+
+    def dctfweb_recibo(self, cnpj, ano, mes):
+        self.chamadas.append(("recibo", cnpj, ano, mes))
+        return {"dados": {"PDFByteArrayBase64": base64.b64encode(PDF_FALSO).decode()}}
+
+    def dctfweb_darf(self, cnpj, ano, mes):
+        self.chamadas.append(("darf", cnpj, ano, mes))
+        return {"dados": {"PDFByteArrayBase64": base64.b64encode(PDF_FALSO).decode()}}
+
+
+def test_holerite_dctfweb_e_baixar_em_lote(client, monkeypatch):
+    login(client)
+    e = _preparar(client)  # já calcula 11/2026
+    integra = IntegraFalso()
+    monkeypatch.setattr(fl, "cliente_integra", lambda db: integra)
+    sid = _folha(client)["linhas"][0]["socio_id"]
+    r = client.get(f"/api/trabalhista/folha/{e['id']}/{COMP}/holerite", params={"socio_id": sid})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    pdf = PdfReader(io.BytesIO(r.content))
+    texto = pdf.pages[0].extract_text()
+    assert len(pdf.pages) == 1 and texto.count("Holerite") == 2  # duas vias na mesma página
+    assert "1ª VIA" in texto and "2ª VIA" in texto and "5.340,00" in texto  # base do IR
+
+    # DARF: emitido uma vez e guardado
+    for _ in range(2):
+        assert client.get(f"/api/trabalhista/folha/{e['id']}/{COMP}/darf").content == PDF_FALSO
+    assert [c[0] for c in integra.chamadas] == ["darf"] and integra.chamadas[0][2:] == (2026, 11)
+    assert _folha(client)["linhas"][0]["docs"]["darf"]
+
+    # lote: duas empresas, os 3 documentos, tudo na mesma pasta
+    e2 = _empresa(client, cnpj="45.997.418/0001-53", razao_social="Outra LTDA", codigo="8")
+    client.post("/api/trabalhista/pro-labore/gerar", json={"competencia": COMP, "socio_ids": [e2["socios"][0]["id"]]})
+    r = client.post("/api/trabalhista/folha/baixar", json={"itens": [{"empresa_id": e["id"], "competencia": COMP},
+                                                                     {"empresa_id": e2["id"], "competencia": COMP}],
+                                                            "tipos": ["holerite", "recibo", "darf"]})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    nomes = z.namelist()
+    assert len(nomes) == 6 and len({n.split("/")[0] for n in nomes}) == 1
+    assert nomes[0].startswith("Folha pró-labore 11-2026/")
+    assert sum("Holerite" in n for n in nomes) == 2 and sum("DARF" in n for n in nomes) == 2
