@@ -27,7 +27,10 @@ import Servicos from "./pages/Servicos";
 import CTribNacPagina from "./pages/CTribNac";
 import RadarPgdas from "./pages/RadarPgdas";
 import Defis from "./pages/Defis";
-import EmBreve from "./pages/EmBreve";
+import ConfiguracaoContabil from "./pages/ConfiguracaoContabil";
+import LancamentoDespesa from "./pages/LancamentoDespesa";
+import BalancetePagina from "./pages/Balancete";
+import ConsultaPagamentos from "./pages/ConsultaPagamentos";
 import AlteracaoProLabore from "./pages/AlteracaoProLabore";
 import ConsumoApi from "./pages/ConsumoApi";
 import ProLabore from "./pages/ProLabore";
@@ -80,8 +83,10 @@ export default function App() {
                 <Route path="tomadores" element={<Tomadores />} />
                 <Route path="servicos" element={<Servicos />} />
                 <Route path="contabil/plano-de-contas" element={<PlanoContasPagina />} />
-                <Route path="contabil/configuracao" element={<EmBreve grupo="Contábil" titulo="Configuração Contábil" />} />
-                <Route path="contabil/balancete" element={<EmBreve grupo="Contábil" titulo="Balancete" />} />
+                <Route path="contabil/configuracao" element={<ConfiguracaoContabil />} />
+                <Route path="contabil/lancamento-despesa" element={<LancamentoDespesa />} />
+                <Route path="contabil/balancete" element={<BalancetePagina />} />
+                <Route path="pagamentos-ecac/consulta" element={<ConsultaPagamentos />} />
                 <Route path="contadores" element={<Contadores />} />
                 <Route path="cnae" element={<CnaePagina />} />
                 <Route path="ctribnac" element={<CTribNacPagina />} />

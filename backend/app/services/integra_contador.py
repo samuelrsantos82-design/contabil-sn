@@ -56,6 +56,10 @@ ACAO_POR_SERVICO = {
     "CONSDECREC144": "Consultar",
     "GERARGUIA31": "Emitir",
     "CONSRECIBO32": "Consultar",
+    # v0.22.0: Pagamentos e-CAC (PAGTOWEB)
+    "PAGAMENTOS71": "Consultar",
+    "COMPARRECADACAO72": "Emitir",
+    "CONTACONSDOCARRPG73": "Consultar",
 }
 
 # Sequencial de cada serviço no Catálogo de Serviços: vai no X-Request-Tag, que aparece no
@@ -65,6 +69,7 @@ SEQUENCIAL_SERVICO = {
     "CONSDECREC15": 5, "CONSEXTRATO16": 6,
     "TRANSDECLARACAO141": 14, "CONSDECLARACAO142": 15, "CONSULTIMADECREC143": 16, "CONSDECREC144": 17,
     "GERARGUIA31": 31, "CONSRECIBO32": 32,
+    "PAGAMENTOS71": 71, "COMPARRECADACAO72": 72, "CONTACONSDOCARRPG73": 73,
 }
 
 

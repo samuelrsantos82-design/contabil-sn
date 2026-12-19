@@ -95,6 +95,123 @@ class LancamentoContabil(Base):
     valor: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     historico: Mapped[str | None] = mapped_column(Text)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    # v0.22.0: de onde veio o lançamento. Os automáticos (Contabilizar competência) são
+    # apagados e refeitos; os de Lançamento Despesa (origem despesa) só mudam pela tela.
+    competencia: Mapped[date | None] = mapped_column(Date, index=True)  # dia 1
+    origem: Mapped[str | None] = mapped_column(String(20))
+    origem_id: Mapped[int | None] = mapped_column(Integer)
+    automatico: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class RegraContabil(Base):
+    """v0.22.0: Configuração Contábil: contas de débito e crédito de um evento num plano de contas.
+    empresa_id vazio = regra do plano; preenchido = exceção daquela empresa."""
+    __tablename__ = "regras_contabeis"
+    __table_args__ = (UniqueConstraint("plano_id", "empresa_id", "evento"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plano_id: Mapped[int] = mapped_column(ForeignKey("planos_contas.id", ondelete="CASCADE"), index=True)
+    empresa_id: Mapped[int | None] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    evento: Mapped[str] = mapped_column(String(30))
+    conta_debito_id: Mapped[int | None] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="SET NULL"))
+    conta_credito_id: Mapped[int | None] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="SET NULL"))
+    historico: Mapped[str | None] = mapped_column(String(200))
+
+
+class RegraDespesa(Base):
+    """v0.22.0: conta de despesa da nota tomada por fornecedor (CNPJ/CPF) ou por código de serviço."""
+    __tablename__ = "regras_despesa"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plano_id: Mapped[int] = mapped_column(ForeignKey("planos_contas.id", ondelete="CASCADE"), index=True)
+    empresa_id: Mapped[int | None] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    documento: Mapped[str | None] = mapped_column(String(14))  # CNPJ/CPF do prestador
+    codigo_servico: Mapped[str | None] = mapped_column(String(10))  # cTribNac
+    conta_id: Mapped[int] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="CASCADE"))
+
+
+class RegraReceitaFederal(Base):
+    """v0.22.0: código de receita de um DARF (desmembramento) e a conta de passivo que o pagamento baixa."""
+    __tablename__ = "regras_receita_federal"
+    __table_args__ = (UniqueConstraint("plano_id", "codigo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plano_id: Mapped[int] = mapped_column(ForeignKey("planos_contas.id", ondelete="CASCADE"), index=True)
+    codigo: Mapped[str] = mapped_column(String(4))
+    descricao: Mapped[str | None] = mapped_column(String(160))
+    conta_id: Mapped[int] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="CASCADE"))
+
+
+class FechamentoContabil(Base):
+    """v0.22.0: competência contábil fechada: lançamentos travados."""
+    __tablename__ = "fechamentos_contabeis"
+    __table_args__ = (UniqueConstraint("empresa_id", "competencia"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    fechado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    fechado_por: Mapped[str | None] = mapped_column(String(160))
+
+
+class Despesa(Base):
+    """v0.22.0: Contábil > Lançamento Despesa. tipo despesa: debita conta_id e credita o banco (paga)
+    ou Contas a Pagar (a pagar, baixada depois). tipo livre: débito e crédito escolhidos."""
+    __tablename__ = "despesas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    tipo: Mapped[str] = mapped_column(String(10), default="despesa")  # despesa | livre
+    data: Mapped[date] = mapped_column(Date, index=True)
+    modelo: Mapped[str | None] = mapped_column(String(60))
+    historico: Mapped[str] = mapped_column(String(300))
+    conta_id: Mapped[int] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="RESTRICT"))
+    conta_credito_id: Mapped[int | None] = mapped_column(ForeignKey("contas_contabeis.id", ondelete="RESTRICT"))
+    valor: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    data_pagamento: Mapped[date | None] = mapped_column(Date)
+    recorrente: Mapped[bool] = mapped_column(Boolean, default=False)
+    anexo_nome: Mapped[str | None] = mapped_column(String(200))
+    anexo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class PagamentoEcac(Base):
+    """v0.22.0: Pagamentos e-CAC: documento de arrecadação pago (DAS, DARF), pelo Integra Contador
+    (PAGTOWEB / PAGAMENTOS71)."""
+    __tablename__ = "pagamentos_ecac"
+    __table_args__ = (UniqueConstraint("empresa_id", "numero_documento"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    numero_documento: Mapped[str] = mapped_column(String(20))
+    tipo: Mapped[str | None] = mapped_column(String(20))  # DAS, DARF...
+    tipo_descricao: Mapped[str | None] = mapped_column(String(120))
+    periodo_apuracao: Mapped[date | None] = mapped_column(Date)
+    data_arrecadacao: Mapped[date | None] = mapped_column(Date, index=True)
+    data_vencimento: Mapped[date | None] = mapped_column(Date)
+    codigo_receita: Mapped[str | None] = mapped_column(String(10))
+    descricao_receita: Mapped[str | None] = mapped_column(String(200))
+    referencia: Mapped[str | None] = mapped_column(String(40))
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_principal: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_multa: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_juros: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_saldo: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    resposta_json: Mapped[str | None] = mapped_column(Text)
+    comprovante: Mapped[bytes | None] = mapped_column(LargeBinary)
+    consultado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+    partes: Mapped[list["PagamentoEcacParte"]] = relationship(
+        cascade="all, delete-orphan", order_by="PagamentoEcacParte.sequencial")
+
+
+class PagamentoEcacParte(Base):
+    """v0.22.0: desmembramento de um pagamento (um código de receita)."""
+    __tablename__ = "pagamentos_ecac_partes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pagamento_id: Mapped[int] = mapped_column(ForeignKey("pagamentos_ecac.id", ondelete="CASCADE"), index=True)
+    sequencial: Mapped[int] = mapped_column(Integer, default=0)
+    codigo_receita: Mapped[str | None] = mapped_column(String(10))
+    descricao_receita: Mapped[str | None] = mapped_column(String(200))
+    periodo_apuracao: Mapped[date | None] = mapped_column(Date)
+    valor_total: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_principal: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_multa: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
+    valor_juros: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0)
 
 
 class Empresa(Base):
