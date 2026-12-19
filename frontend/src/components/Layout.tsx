@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, Bell, Wallet, FileCode, FilePen, HandCoins, Layers, Receipt, Building2, Calculator, Check, ChevronDown, ChevronRight, Contact, Download, FileText, Gauge, KeyRound,
-  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness, BookOpenText, Bot } from "lucide-react";
+  FileSpreadsheet, LayoutDashboard, ListTree, LogOut, Radar, PanelLeftClose, PanelLeftOpen, PieChart, Scale, Landmark, ReceiptText, Search, Settings, SlidersHorizontal, Table2, Tags, TriangleAlert, UserRoundCheck, Users, BriefcaseBusiness, BookOpenText, Bot } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, compararCodigo, Empresa, fmtCnpj, fmtComp, ResumoAlertas } from "../api";
 import { FiltroEmpresasTopo } from "./FiltroEmpresas";
@@ -73,9 +73,11 @@ export default function Layout() {
     { para: "/trabalhista/rubricas", rotulo: "Rubricas", icone: Receipt, grupo: "Trabalhista", descricao: "Tabela de rubricas (S-1010)" },
     { para: "/trabalhista/lotacoes", rotulo: "Lotação Tributária", icone: Layers, grupo: "Trabalhista", descricao: "FPAS e terceiros (S-1020)" },
     { para: "/trabalhista/tabelas-calculo", rotulo: "Tabelas de Cálculo", icone: Table2, grupo: "Trabalhista", descricao: "INSS e Imposto de Renda do pró-labore" },
+    { para: "/pagamentos-ecac/consulta", rotulo: "Consulta Pagamentos", icone: Landmark, grupo: "Pagamentos e-CAC", descricao: "DAS e DARF pagos na Receita, com principal, multa e juros" },
     { para: "/contabil/plano-de-contas", rotulo: "Plano de Contas", icone: ListTree, grupo: "Contábil", descricao: "Planos de contas, código reduzido e Excel" },
-    { para: "/contabil/configuracao", rotulo: "Configuração Contábil", icone: SlidersHorizontal, grupo: "Contábil", descricao: "Em breve" },
-    { para: "/contabil/balancete", rotulo: "Balancete", icone: Scale, grupo: "Contábil", descricao: "Em breve" },
+    { para: "/contabil/configuracao", rotulo: "Configuração Contábil", icone: SlidersHorizontal, grupo: "Contábil", descricao: "Conta de débito e crédito de cada movimento" },
+    { para: "/contabil/lancamento-despesa", rotulo: "Lançamento Despesa", icone: ReceiptText, grupo: "Contábil", descricao: "Despesas sem nota nem guia e lançamentos livres" },
+    { para: "/contabil/balancete", rotulo: "Balancete", icone: Scale, grupo: "Contábil", descricao: "Contabilizar a competência, saldos e razão" },
     { para: "/relatorio", rotulo: "Relatório Analítico", icone: PieChart, grupo: "Análises", descricao: "Evolução de receita, tributos e clientes" },
     { para: "/fator-r", rotulo: "Simulador Fator R", icone: Gauge, grupo: "Análises", descricao: "Anexo III x V e projeção da folha" },
     { para: "/empresas", rotulo: "Empresas", icone: Building2, grupo: "Cadastros", descricao: "Clientes do escritório" },
