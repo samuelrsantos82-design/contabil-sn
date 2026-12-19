@@ -88,10 +88,20 @@ def folhas_13(db: Session, e: Empresa, comp: date) -> dict[date, D | None]:
     return {m: (hist[m].folha if m in hist and hist[m].tem_folha else None) for m in meses}
 
 
-def exige_folha(e: Empresa, calculo: dict) -> bool:
-    """Só atividades sujeitas ao Fator R exigem (e aceitam) a folha no PGDAS-D: empresa marcada com Fator R
-    ou receita no Anexo V (que é sempre sujeito ao Fator R). v0.17.5: o Anexo III sozinho não conta; o PGDAS-D
-    recusa a lista de folhas quando nenhuma atividade tem esse requisito."""
+# v0.21.1: a partir do PA 11/2026 o PGDAS-D exige a folha de salários dos 12 meses anteriores (FS12)
+# de todas as empresas, tenham ou não atividade sujeita ao Fator R ("É necessário informar o valor de
+# folhasSalario a partir do PA 11/2026").
+FOLHA_OBRIGATORIA_DESDE = date(2026, 11, 1)
+
+
+def exige_folha(e: Empresa, calculo: dict, comp: date | None = None) -> bool:
+    """Se o PGDAS-D exige (e aceita) a lista de folhas de salários.
+    - A partir do PA 11/2026: todas as empresas (v0.21.1).
+    - Antes: só atividades sujeitas ao Fator R: empresa marcada com Fator R ou receita no Anexo V (que é
+      sempre sujeito ao Fator R). v0.17.5: o Anexo III sozinho não conta; nesses meses o PGDAS-D recusa
+      a lista de folhas quando nenhuma atividade tem esse requisito."""
+    if comp is not None and comp >= FOLHA_OBRIGATORIA_DESDE:
+        return True
     tem_v = any(p.get("anexo") == "V" and float(p.get("receita") or 0) > 0 for p in calculo.get("parcelas", []))
     if (e.tributacao_anexo or "padrao") == "servico":
         # v0.18.0: tributação pelo anexo do serviço: vale o que o cálculo usou (serviço com Fator R ou Anexo V)
@@ -215,7 +225,7 @@ def previa(eid: int, comp: str, db: Session = Depends(get_db)):
             "meses": meses, "folha_pa": None if fpa is None else str(fpa),
             "pro_labore_pa": _txt(_parte(h_pa, "pro_labore")), "cpp_pa": _txt(_parte(h_pa, "cpp")),
             "folha_origem_pa": h_pa.folha_origem if h_pa and h_pa.tem_folha else None,
-            "folha_atualizada_pa": h_pa.folha_atualizada_em if h_pa and h_pa.tem_folha else None, "exige_folha": exige_folha(e, calculo),
+            "folha_atualizada_pa": h_pa.folha_atualizada_em if h_pa and h_pa.tem_folha else None, "exige_folha": exige_folha(e, calculo, mes),
             "rba": str(rba),
             "receitas": {"servicos": str(receita), "iss_retido": str(retido),
                          "sem_retencao": str(receita - retido),
@@ -428,7 +438,7 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
     meses = meses_rbt12(db, e, a.competencia)
     anteriores = {x["mes"].strftime("%Y%m"): x["receita"] for x in meses if x["origem"] != "sem dados"}
     f13 = folhas_13(db, e, a.competencia)
-    sujeita = exige_folha(e, det)
+    sujeita = exige_folha(e, det, a.competencia)
     if sujeita:
         faltam = [m.strftime("%m/%Y") for m, v in f13.items() if v is None]
         if faltam:
@@ -436,11 +446,13 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
             db.commit()
             raise HTTPException(400, "Falta informar a folha de salários (pode ser 0,00) de: " + ", ".join(faltam)
                                 + ". Preencha na tabela do RBT12 aqui na Apuração (coluna Folha) ou em Empresas > RBT12.")
-    # v0.17.5: a folha só vai quando há atividade sujeita ao Fator R (senão o PGDAS-D recusa:
-    # "Foi informada a lista de Folha de Salários mas não há atividade com este requisito")
+    # v0.17.5: até 10/2026 a folha só vai quando há atividade sujeita ao Fator R (senão o PGDAS-D recusa:
+    # "Foi informada a lista de Folha de Salários mas não há atividade com este requisito").
+    # v0.21.1: a partir de 11/2026 vai sempre.
     folhas = {m.strftime("%Y%m"): v for m, v in f13.items() if v is not None} if sujeita else {}
     decl = montar_declaracao(e.cnpj, det["parcelas"], float(a.receita_mes), anteriores, folhas,
-                             tipo=2 if pedido.retificadora else 1)
+                             tipo=2 if pedido.retificadora else 1,
+                             folhas_com_zero=a.competencia >= FOLHA_OBRIGATORIA_DESDE)
     pa = int(a.competencia.strftime("%Y%m"))
     inicio = datetime.now(timezone.utc)
     try:
@@ -457,7 +469,7 @@ def enviar_serpro(eid: int, comp: str, pedido: PedidoSerpro, db: Session = Depen
                 return _publica(a)
             msg += (" → Conferi na Receita e a declaração desta competência não aparece como entregue agora. "
                     "Se ela aparecer no e-CAC depois, use \"Confirmar entrega na Receita\" no card Transmitir.")
-        if "folha de sal" in msg.lower() and "não há atividade" not in msg.lower():
+        if ("folha de sal" in msg.lower() or "folhassalario" in msg.lower()) and "não há atividade" not in msg.lower():
             msg += (" → Preencha a folha (pode ser 0,00) desses meses na tabela do RBT12 aqui na Apuração "
                     "ou em Empresas > RBT12.")
         if pede_retificadora(msg):
