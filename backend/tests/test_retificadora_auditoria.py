@@ -161,3 +161,30 @@ def test_folha_so_vai_com_atividade_sujeita_ao_fator_r(client, fake):
     r = client.post(base + "/serpro", json={"transmitir": False})
     assert r.status_code == 200, r.text
     assert {"pa": 202610, "valor": 1600.0} in fake.enviadas[-1]["folhasSalario"]
+
+
+def test_folha_obrigatoria_para_todas_a_partir_de_11_2026(client, fake):
+    """v0.21.1: a partir do PA 11/2026 o PGDAS-D exige a folha (FS12) de todas as empresas, mesmo sem Fator R;
+    os meses sem folha vão com 0,00."""
+    fake.recusar_original = False
+    login(client)
+    eid = client.post("/api/empresas", json={"competencia_inicio": "2020-01", "cnpj": "11.222.333/0001-81", "razao_social": "Comércio",
+                                             "data_abertura": "2020-01-01", "anexo_padrao": "III"}).json()["id"]
+    assert client.post(f"/api/empresas/{eid}/importar-xml",
+                       files=[("arquivos", ("n.xml", nfse(comp="2026-11", valor="1000.00").encode(), "text/xml"))]).status_code == 200
+    base = f"/api/empresas/{eid}/apuracoes/2026-11"
+    client.post(base)
+    assert client.get(base + "/previa").json()["exige_folha"] is True
+    # sem a folha dos meses, avisa antes de chamar o PGDAS-D
+    r = client.post(base + "/serpro", json={"transmitir": False})
+    assert r.status_code == 400 and "Falta informar a folha" in r.json()["detail"]
+    meses = [(2025, 11), (2025, 12)] + [(2026, x) for x in range(1, 12)]
+    client.put(f"/api/empresas/{eid}/receitas-historicas",
+               json=[{"competencia": f"{a}-{m:02d}", "pro_labore": "1500.00" if m == 10 else "0", "cpp": "0"} for a, m in meses])
+    client.post(base)
+    r = client.post(base + "/serpro", json={"transmitir": False})
+    assert r.status_code == 200, r.text
+    fs = fake.enviadas[-1]["folhasSalario"]
+    assert {"pa": 202610, "valor": 1500.0} in fs and {"pa": 202601, "valor": 0.0} in fs and len(fs) == 13
+    # 10/2026 continua como antes: sem Fator R, sem a lista
+    assert client.get(f"/api/empresas/{eid}/apuracoes/2026-10/previa").json()["exige_folha"] is False

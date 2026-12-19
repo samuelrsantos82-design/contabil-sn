@@ -286,7 +286,7 @@ ATIVIDADES_PADRAO = {
 
 def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
                       receitas_anteriores: dict | None = None, folhas: dict | None = None,
-                      tipo: int = 1) -> dict:
+                      tipo: int = 1, folhas_com_zero: bool = False) -> dict:
     """Monta o objeto 'declaracao' do TRANSDECLARACAO11 a partir das parcelas apuradas.
 
     Regras do manual (Entregar Declaração Mensal):
@@ -295,6 +295,8 @@ def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
     receitas_anteriores / folhas: {AAAAMM: valor} dos meses anteriores (o PGDAS-D ignora
     os que já foram declarados; servem para a 1ª declaração e para o Fator R).
     tipo: 1 = Original, 2 = Retificadora.
+    folhas_com_zero: v0.21.1, a partir do PA 11/2026 a folha (FS12) é obrigatória para todas as empresas;
+    os meses sem folha vão com valor 0,00 em vez de ficarem de fora.
     """
     por_atividade: dict[int, float] = {}
     for p in parcelas:
@@ -318,7 +320,7 @@ def montar_declaracao(cnpj: str, parcelas: list[dict], receita_mes: float,
                                             for pa, v in sorted(receitas_anteriores.items())]
     if folhas:
         decl["folhasSalario"] = [{"pa": int(pa), "valor": round(float(v), 2)}
-                                 for pa, v in sorted(folhas.items()) if float(v) > 0]
+                                 for pa, v in sorted(folhas.items()) if folhas_com_zero or float(v) > 0]
         if not decl["folhasSalario"]:
             del decl["folhasSalario"]
     return decl

@@ -812,7 +812,7 @@ function Rbt12({ empresaId, comp, previa, rbt12, aoSalvar }: { empresaId: number
         {previa.exige_folha && faltando.length > 0 && (
           <p className="mt-3 flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            O PGDAS-D exige a folha dos 12 meses anteriores e do próprio mês nesta atividade. Faltam {faltando.length} mês(es) (campos em amarelo). Se não houve pró-labore nem CPP, digite 0.
+            O PGDAS-D exige a folha dos 12 meses anteriores e do próprio mês{comp >= "2026-11" ? " de todas as empresas a partir de 11/2026" : " nesta atividade"}. Faltam {faltando.length} mês(es) (campos em amarelo). Se não houve pró-labore nem CPP, digite 0.
           </p>
         )}
         {!previa.exige_folha && (
